@@ -49,6 +49,26 @@ function 비밀번호초기화() {
   setKey_('ADMIN', a); setKey_('STAFF', b);
   console.log('총관리자 비밀번호: ' + a + '\n일반 임원 비밀번호: ' + b + '\n로그인한 뒤 [총관리자] 화면에서 원하는 비밀번호로 바꾸세요.');
 }
+// 총관리자 비밀번호를 잊었을 때: 이 시트 주인의 이메일로만 인증번호를 보냄 (15분, 5번까지)
+function forgot_() {
+  const c = CacheService.getScriptCache(), to = String(book_().getOwner().getEmail());
+  if (c.get('reset_wait')) fail_('조금 전에 인증번호를 보냈어요. 메일함을 확인하거나 5분 뒤에 다시 시도해 주세요.');
+  if (MailApp.getRemainingDailyQuota() < 1) fail_('오늘 보낼 수 있는 메일을 모두 썼어요. 내일 다시 시도해 주세요.');
+  const code = rand_(8), salt = rand_(16);
+  c.put('reset_wait', '1', 300); c.put('reset_code', salt + ':' + hash_(salt, code), 900); c.remove('reset_tries');
+  MailApp.sendEmail({ to: to, name: ORG, subject: '[' + ORG + '] 총관리자 비밀번호 인증번호', body: '인증번호: ' + code + '\n\n15분 안에 행사 운영 사이트에 넣고 새 비밀번호를 정해 주세요.\n직접 요청하지 않았다면 이 메일을 무시하세요. 비밀번호는 바뀌지 않습니다.' });
+  log_('로그인 화면', '총관리자 비밀번호 인증번호 발송');
+  return { to: to.replace(/^(..).*(@.*)$/, '$1***$2') };
+}
+function resetAdmin_(q) {
+  return locked_(function () {
+    const c = CacheService.getScriptCache(), n = Number(c.get('reset_tries') || 0), saved = c.get('reset_code');
+    if (!saved || n >= 5) fail_('인증번호가 만료됐어요. 처음부터 다시 해 주세요.');
+    c.put('reset_tries', String(n + 1), 900);
+    if (!keyOk_(saved, txt_(q.code, 20).toLowerCase())) fail_('인증번호가 맞지 않아요.');
+    API.setPassword({ target: 'admin', password: q.password }, '이메일 인증'); c.remove('reset_code'); return {};
+  });
+}
 function hash_(salt, x) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + x, Utilities.Charset.UTF_8)); }
 function setKey_(who, x) { const salt = rand_(16); PropertiesService.getScriptProperties().setProperty(who + '_HASH', salt + ':' + hash_(salt, x)); }
 function keyOk_(saved, x) { const i = String(saved || '').indexOf(':'); return i > 0 && !!x && hash_(saved.slice(0, i), String(x)) === saved.slice(i + 1); }
@@ -148,6 +168,8 @@ function doPost(e) {
     const q = JSON.parse(e.postData.contents), P = PropertiesService.getScriptProperties().getProperties();
     const role = keyOk_(P.ADMIN_HASH, q.key) ? 'admin' : keyOk_(P.STAFF_HASH, q.key) ? 'staff' : q.key && q.key === P.SCAN_KEY ? 'scan' : '';
     ROLE = role;
+    if (q.action === 'forgot') return out_(Object.assign({ ok: true }, forgot_()));
+    if (q.action === 'resetAdmin') return out_(Object.assign({ ok: true }, resetAdmin_(q)));
     if (!role) { Utilities.sleep(800); return out_({ ok: false, err: 'auth' }); }
     if (role === 'scan' && SCAN_CAN.indexOf(q.action) < 0) fail_('스캔 링크로는 할 수 없어요. 임원 비밀번호로 로그인해 주세요.');
     if (q.action === 'poll') return out_(slim_(Object.assign({ ok: true }, changes_(Number(q.since) || 0))));   // 시트를 열지 않아 빠름
