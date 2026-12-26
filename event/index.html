@@ -109,8 +109,10 @@ const store={get(s,k){try{return s.getItem(k)}catch{return null}},set(s,k,v){try
 let local,sess;try{local=localStorage;sess=sessionStorage}catch{local=sess={getItem(){},setItem(){},removeItem(){}}}
 const pad=n=>String(n).padStart(2,'0'), stamp=(d=new Date())=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 const PAID=['무료','결제완료'], METHODS=['카드·Tikkie','현금','계좌이체'];
-const S={demo:false,url:SERVER_URL||store.get(local,'ksanevent.url')||'',key:store.get(sess,'ksanevent.key')||store.get(local,'ksanevent.key')||'',who:store.get(local,'ksanevent.who')||'',role:'',event:'',events:[],people:[],quota:0,v:0,pv:{},check:null,view:'home',online:true,queue:[],recent:[],filter:'전체',q:''};
+const S={demo:false,url:SERVER_URL||store.get(local,'ksanevent.url')||'',key:store.get(sess,'ksanevent.key')||store.get(local,'ksanevent.key')||'',who:'',role:'',event:'',events:[],people:[],quota:0,v:0,pv:{},check:null,view:'home',online:true,queue:[],recent:[],filter:'전체',q:''};
 try{S.queue=JSON.parse(store.get(local,'ksanevent.queue')||'[]')}catch{}
+let DEV=store.get(local,'ksanevent.dev');if(!/^[A-Z2-9]{3}$/.test(DEV||'')){DEV=[...Array(3)].map(()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random()*32|0]).join('');store.set(local,'ksanevent.dev',DEV)}
+const whoami=()=>`${{admin:'총관리자',scan:'스캔'}[S.role]||'일반 임원'} (기기 ${DEV})`;
 const ev=()=>S.events.find(e=>e['행사ID']===S.event), valid=p=>p['티켓상태']==='유효';
 
 /* ───── 서버 통신 ───── */
@@ -134,7 +136,7 @@ async function load(){
   try{
     const j=await api('load');if(S.event!==want)return;
     const keep=j.event===S.event?S.people.filter(p=>(S.pv[p['티켓ID']]||0)>(j.v||0)):[],k=new Set(keep.map(p=>p['티켓ID']));
-    S.role=j.role;S.events=j.events;S.quota=j.quota;S.event=j.event;S.check=j.check||null;S.v=j.v||0;S.online=true;lastFull=Date.now();
+    S.role=j.role;S.who=whoami();S.events=j.events;S.quota=j.quota;S.event=j.event;S.check=j.check||null;S.v=j.v||0;S.online=true;lastFull=Date.now();
     S.people=j.people.filter(p=>!k.has(p['티켓ID'])).concat(keep);overlay();
   }catch(e){if(e instanceof Offline)S.online=false;else throw e}
   finally{loading=false;head()}
@@ -197,18 +199,16 @@ function head(){
   $('#nav .wrap').innerHTML=Object.entries(S.role==='scan'?{scan:'QR 스캔',checkin:'이름으로 찾기'}:VIEWS).filter(([k])=>S.role==='admin'||!BOSS[k]).map(([k,v])=>`<a href="#${k}" ${k===S.view?'aria-current="page"':''}>${v}</a>`).join('');
 }
 function go(v){location.hash==='#'+v?route():location.hash=v}
-function route(){stopCam();const h=location.hash.slice(1);S.view=VIEWS[h]||HIDE[h]?h:'home';if(S.role==='scan'&&S.view!=='checkin')S.view='scan';if(BOSS[S.view]&&S.role==='staff')S.view='home';head();if(!S.role)return login();if(!S.who)return askName();
+function route(){stopCam();const h=location.hash.slice(1);S.view=VIEWS[h]||HIDE[h]?h:'home';if(S.role==='scan'&&S.view!=='checkin')S.view='scan';if(BOSS[S.view]&&S.role==='staff')S.view='home';head();if(!S.role)return login();
   if(!ev()&&!['home','events','help','manage'].includes(S.view)){$('#app').innerHTML=`<main class="wrap stackv"><h1>아직 행사가 없어요</h1><p>${S.role==='admin'?'행사 설정에서 첫 행사를 만들어 주세요.':'총관리자가 행사를 만들면 여기에 나와요.'}</p>${S.role==='admin'?'<div><button class="hot" id="mk">행사 설정으로</button></div>':''}</main>`;if($('#mk'))$('#mk').onclick=()=>go('events');return}
   SCREEN[S.view]();scrollTo(0,0);$('#nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'center'})}
 const MARK=`<path d="M0 0H360L122 122Z" fill="#ff5e2b"/><path d="M0 0L122 122L0 184Z" fill="#f5b91e"/><path d="M0 184L122 122L360 360Z" fill="#ff5e2b"/><path d="M0 0L360 360M0 184L360 0M0 184L360 360" stroke="#111" stroke-width="14" fill="none"/>`;
-function askName(){$('#app').innerHTML=`<div class="home"><div class="wrap"><form class="box stackv" id="nf" style="max-width:420px;margin:0 auto"><h1>내 이름</h1><p>누가 입장 처리했는지 기록에 남아요. 한 번만 넣으면 돼요.</p><input id="nn" required maxlength="30" aria-label="내 이름" autocomplete="name"><button class="hot">시작하기</button></form></div></div>`;$('#nf').onsubmit=e=>{e.preventDefault();S.who=$('#nn').value.trim();if(!S.who)return;store.set(local,'ksanevent.who',S.who);route()}}
 function login(){
   $('#app').innerHTML=`<div class="home"><div class="wrap"><div class="login"><div class="art"><svg viewBox="0 0 360 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${MARK}</svg></div><div><form class="stackv" id="lf"><h1>행사 운영</h1><p>총관리자나 일반 임원 비밀번호를 넣어 주세요.</p>
-  ${SERVER_URL||DEMO_ONLY?'':`<label>웹 앱 주소<input id="lu" type="url" required placeholder="${H}script.google.com/…/exec" value="${esc(S.url)}"></label>`}
-  <label>내 이름<input id="ln" required maxlength="30" autocomplete="name" value="${esc(S.who)}"></label><label>비밀번호<input id="lp" type="password" required autocomplete="current-password"></label>
-  <label class="ck"><input type="checkbox" id="lk" checked>이 기기에서 계속 로그인</label><button class="hot" type="submit">들어가기</button>${DEMO_ONLY?'<p class="box" style="padding:12px;background:var(--tint);font-size:15px">미리보기 비밀번호<br>총관리자 <b>master</b> · 일반 임원 <b>staff</b></p>':'<button type="button" class="plain" id="ld">예시 데이터로 둘러보기</button>'}</form></div></div></div></div>`;
-  $('#lf').onsubmit=e=>{e.preventDefault();busy(e.submitter,async()=>{if(DEMO_ONLY){S.who=$('#ln').value.trim();S.key=$('#lp').value;S.demo=true;await load();return route()}if($('#lu'))S.url=$('#lu').value.trim();if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(S.url)&&!/^http:\/\/(localhost|127\.0\.0\.1)/.test(S.url))throw new Error('…/exec 로 끝나는 웹 앱 주소를 넣어 주세요.');S.who=$('#ln').value.trim();S.key=$('#lp').value;await load();if(!S.online)throw new Error('서버에 연결할 수 없어요. 주소를 확인해 주세요.');store.set(local,'ksanevent.url',S.url);store.set(local,'ksanevent.who',S.who);store.set(sess,'ksanevent.key',S.key);store.set(local,'ksanevent.key',$('#lk').checked?S.key:null);route();pump()})};
-  if($('#ld'))$('#ld').onclick=async()=>{S.demo=true;S.key='master';S.who=S.who||'임원';await load();route()};
+  <label>비밀번호<input id="lp" type="password" required autocomplete="current-password"></label>
+  <label class="ck"><input type="checkbox" id="lk" checked>이 기기에서 계속 로그인</label><button class="hot" type="submit">들어가기</button>${DEMO_ONLY?'<p class="box" style="padding:12px;background:var(--tint);font-size:15px">미리보기 비밀번호<br>총관리자 <b>master</b> · 일반 임원 <b>staff</b></p>':'<button type="button" class="plain" id="ld">예시 데이터로 둘러보기</button>'}${SERVER_URL||DEMO_ONLY?'':`<details ${S.url?'':'open'}><summary style="cursor:pointer" class="mute">서버 연결 (처음 한 번만)</summary><label style="margin-top:10px">서버 주소<input id="lu" type="url" placeholder="${H}script.google.com/…/exec" value="${esc(S.url)}"></label></details>`}</form></div></div></div></div>`;
+  $('#lf').onsubmit=e=>{e.preventDefault();busy(e.submitter,async()=>{if(DEMO_ONLY){S.key=$('#lp').value;S.demo=true;await load();return route()}if($('#lu'))S.url=$('#lu').value.trim();if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(S.url)&&!/^http:\/\/(localhost|127\.0\.0\.1)/.test(S.url))throw new Error('서버가 아직 연결되지 않았어요. …/exec 로 끝나는 서버 주소를 넣어 주세요.');S.key=$('#lp').value;await load();if(!S.online)throw new Error('서버에 연결할 수 없어요. 주소를 확인해 주세요.');store.set(local,'ksanevent.url',S.url);store.set(sess,'ksanevent.key',S.key);store.set(local,'ksanevent.key',$('#lk').checked?S.key:null);route();pump()})};
+  if($('#ld'))$('#ld').onclick=async()=>{S.demo=true;S.key='master';await load();route()};
 }
 function logout(){S.role='';S.key='';S.people=[];S.events=[];S.event='';store.set(sess,'ksanevent.key',null);store.set(local,'ksanevent.key',null);S.v=0;S.pv={};if(S.demo&&!DEMO_ONLY)S.demo=false;S.view='home';if(location.hash.length>1)history.replaceState(null,'','#home');route()}
 
@@ -224,7 +224,7 @@ home(){
   <button class="tile t2" data-go="onsite"><b>현장 등록</b><span>신청 없이 온 분, 결제와 환불</span></button>
   <button class="tile t3" data-go="status"><b class="big num" id="hc"></b><b>현황 대시보드</b></button>
   <button class="tile t4" data-go="people"><b>참가자</b><span id="hp"></span></button><button class="tile t4" data-go="mail"><b>메일</b><span>QR 티켓, 행사 전 안내</span></button>${S.role==='admin'?'<button class="tile t4" data-go="events"><b>행사 설정</b><span>구글폼, 요금, 장소</span></button>':''}<button class="tile t4" data-go="help"><b>사용 방법</b><span>처음이라면 여기부터</span></button>${S.role==='admin'?'<button class="tile boss" data-go="manage"><b>총관리자</b><span>비밀번호, 행사 삭제, 자동 점검</span></button>':''}</div>
-  <div class="row sp" style="margin-top:14px"><span>${esc(S.who)} · ${S.role==='admin'?'총관리자':'일반 임원'}</span><span id="hk"></span><button class="plain" id="lo">나가기</button></div></div></div>`;
+  <div class="row sp" style="margin-top:14px"><span>${S.role==='admin'?'총관리자':'일반 임원'}로 들어와 있어요</span><span id="hk"></span><button class="plain" id="lo">나가기</button></div></div></div>`;
   $$('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));$('#lo').onclick=logout;this.home_t()},
 home_t(){if(!$('#hc'))return;const k=S.check;$('#hk').textContent=k?`자동 점검 ${hm(k.time)} · ${k.warn.length?`확인할 것 ${k.warn.length}건`:k.fixed.length?`${k.fixed.length}건 고침`:'이상 없음'}`:S.demo?'자동 점검은 30분마다 돌아요':'';const c=count();$('#hc').textContent=`${c.in} / ${c.all}`;$('#hp').textContent=c.wait?`미결제 ${c.wait}명`:`신청 ${c.all}명`},
 
@@ -497,7 +497,7 @@ $('#alert button').onclick=()=>$('#alert').hidden=true;
 addEventListener('hashchange',route);addEventListener('online',()=>{pump();poll()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastNews=Date.now();poll();pump()}});
 {const m=/^#scan&(.+)$/.exec(location.hash),q=new URLSearchParams(m?m[1]:''),k=LINK_KEY||q.get('k'),u=q.get('api');if(m)history.replaceState(null,'','#scan');
  if(k&&!DEMO_ONLY){if(u&&!SERVER_URL&&/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)){S.url=u;store.set(local,'ksanevent.url',u)}if(!S.key||/^scan-/.test(S.key)){S.key=k;store.set(local,'ksanevent.key',k)}}}
-(async()=>{if(START&&!location.hash)history.replaceState(null,'','#'+START);if(DEMO_ONLY){S.who=S.who||'지윤성'}else if(S.url&&S.key){try{await load()}catch{}}route();pump();pollLoop()})();
+(async()=>{if(START&&!location.hash)history.replaceState(null,'','#'+START);if(!DEMO_ONLY&&S.url&&S.key){try{await load()}catch{}}route();pump();pollLoop()})();
 }
 </script>
 </body>
