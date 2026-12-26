@@ -109,7 +109,7 @@ const store={get(s,k){try{return s.getItem(k)}catch{return null}},set(s,k,v){try
 let local,sess;try{local=localStorage;sess=sessionStorage}catch{local=sess={getItem(){},setItem(){},removeItem(){}}}
 const pad=n=>String(n).padStart(2,'0'), stamp=(d=new Date())=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 const PAID=['무료','결제완료'], METHODS=['카드·Tikkie','현금','계좌이체'];
-const S={demo:false,url:SERVER_URL||store.get(local,'ksanevent.url')||'',key:store.get(sess,'ksanevent.key')||store.get(local,'ksanevent.key')||'',who:'',role:'',event:'',events:[],people:[],quota:0,v:0,pv:{},check:null,view:'home',online:true,queue:[],recent:[],filter:'전체',q:''};
+const S={demo:false,url:SERVER_URL||store.get(local,'ksanevent.url')||'',key:store.get(sess,'ksanevent.key')||store.get(local,'ksanevent.key')||'',who:'',role:'',event:store.get(sess,'ksanevent.ev')||'',events:[],people:[],quota:0,v:0,pv:{},check:null,view:'home',online:true,queue:[],recent:[],filter:'전체',q:''};
 try{S.queue=JSON.parse(store.get(local,'ksanevent.queue')||'[]')}catch{}
 let DEV=store.get(local,'ksanevent.dev');if(!/^[A-Z2-9]{3}$/.test(DEV||'')){DEV=[...Array(3)].map(()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random()*32|0]).join('');store.set(local,'ksanevent.dev',DEV)}
 const whoami=()=>`${{admin:'총관리자',scan:'스캔'}[S.role]||'일반 임원'} (기기 ${DEV})`;
@@ -144,7 +144,7 @@ async function load(){
   try{
     const j=await api('load');if(S.event!==want)return;
     const keep=j.event===S.event?S.people.filter(p=>(S.pv[p['티켓ID']]||0)>(j.v||0)):[],k=new Set(keep.map(p=>p['티켓ID']));
-    S.role=j.role;S.who=whoami();S.events=j.events;S.quota=j.quota;S.event=j.event;S.check=j.check||null;S.v=j.v||0;S.online=true;lastFull=Date.now();
+    S.role=j.role;S.who=whoami();S.events=j.events;S.quota=j.quota;S.event=j.event;store.set(sess,'ksanevent.ev',S.demo?null:S.event);S.check=j.check||null;S.v=j.v||0;S.online=true;lastFull=Date.now();
     S.people=j.people.filter(p=>!k.has(p['티켓ID'])).concat(keep);overlay();
   }catch(e){if(e instanceof Offline)S.online=false;else throw e}
   finally{loading=false;head()}
@@ -202,7 +202,7 @@ function ask(title,text,yes='확인'){return new Promise(res=>{const d=$('#dlg')
 const VIEWS={home:'메뉴',checkin:'입장 확인',onsite:'현장 등록',status:'현황',people:'참가자',mail:'메일',events:'행사 설정',help:'사용 방법',manage:'총관리자'},BOSS={events:1,manage:1},HIDE={scan:1};
 function head(){
   const on=!!S.role;document.body.classList.toggle('scan',on&&S.view==='scan');$('#demo').hidden=!S.demo;$('#evbox').hidden=!on;$('#nav').hidden=!on||S.view==='home'&&!(S.role==='admin'&&!S.events.length);
-  const sel=$('#evsel');sel.hidden=!S.events.length;sel.innerHTML=S.events.length?S.events.map(e=>`<option value="${esc(e['행사ID'])}">${esc(e['행사명'])}</option>`).join(''):'<option>행사 없음</option>';sel.value=S.event;
+  const sel=$('#evsel');sel.hidden=!S.events.length;sel.innerHTML=S.events.length?S.events.map(e=>`<option value="${esc(e['행사ID'])}">${esc(evName(e))}</option>`).join(''):'<option>행사 없음</option>';sel.value=S.event;
   const y=$('#sync');y.className=S.online?'':'bad';y.textContent=!S.online?`연결 끊김${S.queue.length?` · 대기 ${S.queue.length}`:''}`:S.queue.length?`저장 중 ${S.queue.length}`:'실시간 연결';
   $('#nav .wrap').innerHTML=Object.entries(S.role==='scan'?{scan:'QR 스캔',checkin:'이름으로 찾기'}:VIEWS).filter(([k])=>S.role==='admin'||!BOSS[k]).map(([k,v])=>`<a href="#${k}" ${k===S.view?'aria-current="page"':''}>${v}</a>`).join('');
 }
@@ -263,7 +263,7 @@ checkin_t(){const c=count();$('#cc').textContent=S.view==='scan'?`${c.in} / ${c.
   put($('#wait'),w.map(p=>`<li><span><b>${esc(p['이름'])}</b> ${kindTag(p)}<br>${PAID.includes(p['결제상태'])?`<span class="mute num">${esc(p['티켓ID'])}</span>`:payTag(p)}</span><button data-w="${esc(p['티켓ID'])}">입장</button></li>`).join('')||'<li class="mute">없음</li>');
   $$('[data-w]').forEach(b=>b.onclick=()=>{this.enter({id:b.dataset.w});if(innerWidth<900)$('#res').scrollIntoView({block:'center'})});
   $$('[data-u]').forEach(b=>b.onclick=()=>{const p=S.people.find(x=>x['티켓ID']===b.dataset.u);if(!p)return;if(/^TMP/.test(p['티켓ID']))return toast('등록을 저장하는 중이에요. 잠시 후 다시 눌러 주세요.');enqueue({action:'undo',id:p['티켓ID']});this.checkin_t();this.result('','입장을 취소했어요',p['이름']+'님은 다시 입장할 수 있어요.')})},
-scan(){$('#app').innerHTML=`<div class="scanv" id="sv"><div class="top"><button id="sx">이름으로 찾기</button><b class="num" id="cc"></b><span class="mute" id="ss1"></span></div><select id="se" aria-label="행사 선택" style="border-width:0 0 4px">${S.events.map(e=>`<option value="${esc(e['행사ID'])}" ${e['행사ID']===S.event?'selected':''}>${esc(e['행사명'])}</option>`).join('')}</select><div class="cam" id="cam"><svg viewBox="0 0 300 300" aria-hidden="true"><path d="M50 90V50H90M210 50H250V90M250 210V250H210M90 250H50V210" stroke="#ffb999" stroke-width="7" fill="none"/></svg><video playsinline muted hidden></video><button class="hot" id="cb">카메라 켜기</button></div><div id="res" class="res" aria-live="assertive"></div><ul class="list" id="mine" aria-label="이 휴대폰으로 방금 입장시킨 사람"></ul></div>`;
+scan(){$('#app').innerHTML=`<div class="scanv" id="sv"><div class="top"><button id="sx">이름으로 찾기</button><b class="num" id="cc"></b><span class="mute" id="ss1"></span></div><select id="se" aria-label="행사 선택" style="border-width:0 0 4px">${S.events.map(e=>`<option value="${esc(e['행사ID'])}" ${e['행사ID']===S.event?'selected':''}>${esc(evName(e))}</option>`).join('')}</select><div class="cam" id="cam"><svg viewBox="0 0 300 300" aria-hidden="true"><path d="M50 90V50H90M210 50H250V90M250 210V250H210M90 250H50V210" stroke="#ffb999" stroke-width="7" fill="none"/></svg><video playsinline muted hidden></video><button class="hot" id="cb">카메라 켜기</button></div><div id="res" class="res" aria-live="assertive"></div><ul class="list" id="mine" aria-label="이 휴대폰으로 방금 입장시킨 사람"></ul></div>`;
   this.result('','QR을 비춰 주세요','');$('#sx').onclick=()=>go('checkin');$('#se').onchange=e=>pickEvent(e.target.value);$('#cb').onclick=e=>busy(e.target,startCam);this.scan_t();if(!DEMO_ONLY)busy($('#cb'),startCam)},
 scan_t(){this.checkin_t();const l=S.people.filter(p=>p['입장일시']&&valid(p)&&p['입장처리']===S.who).sort((a,b)=>a['입장일시']<b['입장일시']?1:-1).slice(0,3);
   $('#mine').innerHTML=l.length?l.map(p=>`<li><span><b>${esc(p['이름'])}</b> ${kindTag(p)} <span class="mute num">${p['입장일시'].slice(11)}</span></span><button data-m="${esc(p['티켓ID'])}">입장 취소</button></li>`).join(''):'<li class="mute">입장 기록 없음</li>';
@@ -379,6 +379,8 @@ async compare(){const id=S.event;let j;try{j=await api('compareForm')}catch(x){i
   const on=(i,to,m)=>$(i)&&($(i).onclick=x=>busy(x.target,async()=>{const k=await api('matchForm',{to});await reload();this.events();head();toast(k.warn||m)}));
   on('#c1','form','구글폼 내용으로 맞췄어요.');on('#c2','site','확인했어요. 폼이 또 바뀌면 알려 드릴게요.');on('#c3','ask','폼에 티켓 종류 질문을 넣었어요.')},
 };
+/* 이름이 같은 행사가 있으면 날짜를 붙여 구별 */
+const evName=e=>e['행사명']+(S.events.filter(x=>x['행사명']===e['행사명']).length>1&&e['날짜']?` (${e['날짜']})`:'');
 const readRows=k=>{const no='없음',row=(n,x,z)=>[n,x||z||no,!x],pay=k.prices.some(p=>p.pre>0||p.door>0),say=p=>{const m=n=>n>0?eur(n):'무료';return `${p.size>1?`${p.size}명 합계 `:''}${m(p.pre)}${p.door!==p.pre?`, 현장 ${m(p.door)}`:''}${p.until?`, 얼리버드 ${m(p.early)} (${p.until}까지)`:''}`};
   return [row('행사 이름',k.title),row('날짜',[k.date,k.time].filter(Boolean).join(' ')),row('장소',k.place),row('정원',k.cap&&k.cap+'명','제한 없음'),...(k.prices.length>1?k.prices.map(p=>[p.name,say(p)]):[['참가비',say(k.prices[0])]]),row('환불 마감',k.refund),pay?row('결제 링크',k.pay,'없음 (보내지 않음)'):['결제 링크','무료 행사',1]]};
 async function pickEvent(id){S.event=id;S.people=[];S.q='';S.filter='전체';await busy(null,reload);route()}
