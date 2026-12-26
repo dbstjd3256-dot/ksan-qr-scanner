@@ -79,6 +79,8 @@ function contact_() { return PropertiesService.getScriptProperties().getProperty
 function rand_(n) { return Utilities.getUuid().replace(/-/g, '').slice(0, n); }
 function now_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
 function today_() { return now_().slice(0, 10); }
+// 행사 전 안내 메일은 하루 전에 (이미 지났으면 오늘)
+function noteDay_(d) { if (!/^\d{4}-\d\d-\d\d$/.test(d || '') || d < today_()) return ''; const y = new Date(Date.parse(d + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10); return y < today_() ? today_() : y; }
 function txt_(x, max) { return String(x == null ? '' : x).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, max || 200); }
 function won_(x) { const n = Math.round(Number(x) * 100) / 100; return n > 0 && isFinite(n) ? n : 0; }
 function fail_(m) { const e = new Error(m); e.user = true; throw e; }
@@ -378,12 +380,13 @@ const API = {
   saveEvent: function (q, who) {
     const d = q.data || {}, list = events_(), old = d['행사ID'] ? event_(d['행사ID'], list) : null;
     const e = old || { '행사ID': nextEvent_(list), '만든날': today_(), '폼ID': '', '신청링크': '' };
-    const before = e['요금표'];
+    const before = e['요금표'], day = e['날짜'], follow = !old && d['안내발송일'] === undefined || !!day && e['안내발송일'] === noteDay_(day) && d['안내발송일'] === e['안내발송일'] && d['날짜'] !== day;
     e['행사명'] = txt_(d['행사명'], 100); if (!e['행사명']) fail_('행사 이름을 넣어 주세요.');
     e['날짜'] = txt_(d['날짜']); if (!/^\d{4}-\d\d-\d\d$/.test(e['날짜'])) fail_('행사 날짜를 넣어 주세요.');
     e['시간'] = txt_(d['시간'], 20); e['장소'] = txt_(d['장소'], 200); e['정원'] = Math.floor(won_(d['정원'])) || '';
     e['환불마감'] = /^\d{4}-\d\d-\d\d$/.test(d['환불마감'] || '') ? d['환불마감'] : '';
     e['안내발송일'] = /^\d{4}-\d\d-\d\d$/.test(d['안내발송일'] || '') && d['안내발송일'] <= e['날짜'] ? d['안내발송일'] : '';
+    if (follow) e['안내발송일'] = noteDay_(e['날짜']);   // 행사 날짜가 바뀌면 안내일도 따라 바뀜
     e['상태'] = ['준비', '신청중', '마감', '종료'].indexOf(d['상태']) >= 0 ? d['상태'] : '준비';
     e['QR발송'] = d['QR발송'] === '신청 즉시' ? '신청 즉시' : '결제 확인 후';
     e['결제링크'] = /^https:\/\//.test(d['결제링크'] || '') ? txt_(d['결제링크'], 500) : '';
@@ -614,7 +617,7 @@ function readForm_(f) {
     if (x.early !== null && !x.until) x.until = pick(from, 'until') || '';
     if (x.early !== null && !x.until) { warn.push('얼리버드 마감일을 찾지 못해서 할인을 빼고 읽었어요. 폼에 날짜를 적거나 "고치기"에서 넣어 주세요.'); if (x.pre === null) x.pre = x.early; x.early = null; }
     if (x.team && x.size < 2) warn.push('"' + x.name + '"가 몇 명인지 찾지 못했어요. "그룹 4인"처럼 인원을 적어 주세요.');
-    if (x.pre === null) { x.pre = x.door; if (x.pre === null) { x.pre = 0; if (/€|유로|\beur/i.test(all) || own.some(function (y) { return y.pre; })) warn.push('"' + x.name + '" 금액을 찾지 못해 €0으로 읽었어요. 맞는지 확인해 주세요.'); } }
+    if (x.pre === null) { x.pre = x.door; if (x.pre === null) { x.pre = 0; if (/€|유로|\beur/i.test(all) || own.some(function (y) { return y.pre; })) warn.push('"' + x.name + '" 금액을 찾지 못해 €0으로 읽었어요. 맞는지 확인해 주세요.'); else if (!/무료|\bfree\b|gratis/i.test(all)) warn.push('참가비를 찾지 못해 무료 행사로 읽었어요. 무료면 신청하자마자 QR이 가요. 유료 행사면 폼 소개글에 참가비를 적어 주세요.'); } }
     if (x.door !== null) R.doors.push(x.name);
   });
   const seen = {}; R.prices = base.map(function (x) { let n = String(x.name).replace(/[|\n]/g, ' '); if (seen[n]) n = txt_(String(x.raw || n).replace(/[|\n]/g, ' '), 40); while (seen[n]) n += ' '; seen[n] = 1; return { name: n, pre: won_(x.pre), door: won_(x.door === null ? x.pre : x.door), early: x.until ? won_(x.early) : '', until: x.until || '', size: x.size }; });
