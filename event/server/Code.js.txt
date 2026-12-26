@@ -296,7 +296,7 @@ const API = {
     save_('참가자', p);
     log_(who, '결제: ' + p['티켓ID'] + ' ' + p['이름'] + ' ' + was + ' €' + due + ' → ' + p['결제상태'] + ' €' + p['금액']);
     let mail = '';
-    if (PAY_DONE.indexOf(p['결제상태']) >= 0 && !p['QR발송일시'] && (!p['입장일시'] || p['그룹']) && p['이메일']) mail = trySend_(ev, p);
+    if (PAY_DONE.indexOf(p['결제상태']) >= 0 && !p['QR발송일시'] && (!p['입장일시'] || p['그룹']) && p['이메일']) mail = sendTeam_(ev, p);
     return { person: pub_(p), mail: mail };
   },
   refund: function (q, who) {
@@ -453,14 +453,31 @@ function mailOk_(s) { return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s); }
 function label_(p) { return p.name + (p.pre > 0 ? ' (€' + p.pre + (p.until ? ', ' + p.until + '까지 €' + p.early : '') + ')' : ' (무료)'); }
 // 사이트에서 만든 폼이면 티켓을 바꿀 때 폼의 선택지도 맞춤. 직접 만든 폼은 구조를 건드리지 않음
 const Q_TICKET = '티켓 종류 / Ticket', Q_MATES = '함께 오는 분 이름 / Names of your group';
+const G_END = ' · 함께 오는 분 / Your group', G_ITEM = /^일행 (\d+) (이름|이메일) \//;
+// 앱이 만든 폼의 티켓 질문을 요금표에 맞춤. 그룹 티켓을 고른 사람만 일행 이름·이메일 페이지로 넘어감
 function formTickets_(e, f) {
-  const items = f.getItems(), find = function (t) { return items.find(function (i) { return i.getTitle() === t; }); }, own = find('개인정보 이용 동의 / Privacy'), T = find(Q_TICKET), multi = e.prices.length > 1, group = e.prices.some(function (p) { return p.size > 1; });
-  if (!own && !T) return;
-  if (multi) { const q = T ? T.asMultipleChoiceItem() : f.addMultipleChoiceItem().setTitle(Q_TICKET).setRequired(true); q.setChoiceValues(e.prices.map(label_)); if (!T && own) f.moveItem(q.getIndex(), own.getIndex()); }
-  else if (T && own) f.deleteItem(T);
-  const M = find(Q_MATES);
-  if (group && own && !M) { const q = f.addParagraphTextItem().setTitle(Q_MATES).setHelpText('그룹 티켓만 적어 주세요. 본인을 뺀 분들의 이름을 쉼표나 줄바꿈으로 나눠 주세요.'); f.moveItem(q.getIndex(), own.getIndex()); }
-  if (!group && own && M) f.deleteItem(M);
+  const title = function (i) { return i.getTitle(); }, find = function (t) { return f.getItems().find(function (i) { return title(i) === t; }); }, own = find('개인정보 이용 동의 / Privacy');
+  let T = find(Q_TICKET); if (!own) { if (T) T.asMultipleChoiceItem().setChoiceValues(e.prices.map(label_)); return; }
+  const teams = e.prices.filter(function (p) { return p.size > 1; }), isPage = function (i) { return String(i.getType()) === 'PAGE_BREAK'; }, ours = function (i) { return isPage(i) && title(i).slice(-G_END.length) === G_END; };
+  if (e.prices.length > 1) { T = T ? T.asMultipleChoiceItem() : f.addMultipleChoiceItem().setTitle(Q_TICKET).setRequired(true); if (T.getIndex() > own.getIndex()) f.moveItem(T.getIndex(), own.getIndex()); T.setChoiceValues(e.prices.map(label_)); }
+  else if (T) { f.deleteItem(T); T = null; }
+  const old = find(Q_MATES); if (old) f.deleteItem(old);
+  const want = teams.map(function (p) { return p.name + G_END + (p.size - 1); }).join('|'), have = []; let n = -1;
+  f.getItems().forEach(function (i) { if (ours(i)) { have.push([title(i), 0]); n++; } else if (n >= 0 && /^일행 \d+ 이름/.test(title(i))) have[n][1]++; });
+  if (have.map(function (x) { return x[0] + x[1]; }).join('|') !== want) {
+    f.getItems().filter(function (i) { return G_ITEM.test(title(i)); }).concat(f.getItems().filter(ours)).forEach(function (i) { f.deleteItem(i); });
+    const mail = teams.length ? FormApp.createTextValidation().requireTextIsEmail().setHelpText('이메일 주소를 확인해 주세요.').build() : null;
+    teams.forEach(function (p) {
+      f.addPageBreakItem().setTitle(p.name + G_END).setHelpText('본인을 뺀 ' + (p.size - 1) + '명을 적어 주세요. 이메일을 적으면 그분에게 QR 티켓을 바로 보내고, 비워 두면 신청하신 분의 이메일로 함께 보내요.');
+      for (let k = 1; k < p.size; k++) {
+        f.addTextItem().setTitle('일행 ' + k + ' 이름 / Name of guest ' + k).setRequired(true);
+        f.addTextItem().setTitle('일행 ' + k + ' 이메일 / Email of guest ' + k + ' (선택 / optional)').setRequired(false).setValidation(mail);
+      }
+    });
+  }
+  const pages = f.getItems().filter(ours).map(function (i) { return i.asPageBreakItem(); }), END = FormApp.PageNavigationType.SUBMIT;
+  pages.forEach(function (g, i) { if (i) g.setGoToPage(END); });   // 앞 그룹의 페이지를 마치면 바로 제출
+  if (T && pages.length) T.setChoices(e.prices.map(function (p) { const g = pages.find(function (x) { return title(x) === p.name + G_END; }); return T.createChoice(label_(p), p.size > 1 && g ? g : END); }));
 }
 // 화면을 처음 열 때 고르는 행사: 끝나지 않은 행사 중 날짜가 가장 가까운 것
 function pick_(evs) {
@@ -472,7 +489,7 @@ function full_(ev, all, n) { return Number(ev['정원']) > 0 && all.filter(funct
 function addAll_(ev, all, T, total, mates, d) {
   const cut = split_(total, T.size); let first = null;
   for (let i = 0; i < T.size; i++) {
-    const p = add_(ev, all, Object.assign({}, d, { '금액': cut[i] }, i ? { '이름': txt_(mates[i - 1], 80) || d['이름'] + ' 일행 ' + i, '연락처': '', '폼응답ID': '', '메모': '' } : {}, first ? { '그룹': first['티켓ID'] } : {}));
+    const p = add_(ev, all, Object.assign({}, d, { '금액': cut[i] }, i ? { '이름': txt_((mates[i - 1] || {}).name, 80) || d['이름'] + ' 일행 ' + i, '이메일': mailOk_((mates[i - 1] || {}).email) ? mates[i - 1].email : d['이메일'], '연락처': '', '폼응답ID': '', '메모': '' } : {}, first ? { '그룹': first['티켓ID'] } : {}));
     if (!first) { first = p; if (T.size > 1) { p['그룹'] = p['티켓ID']; save_('참가자', p); } }
   }
   return first;
@@ -524,11 +541,19 @@ function pull_(e, list, max) {
   return { added: n, more: false };
 }
 // 폼 응답 한 건 → 참가자 한 줄. 질문 제목에 이름/이메일/연락처/티켓(종류·요금)이 들어 있으면 알아봅니다.
+// "하나 a@b.nl, 둘" 처럼 한 칸에 적은 일행을 이름과 이메일로 나눔
+function team_(t) {
+  const L = [];
+  t.split(/[,\n;\/]+/).forEach(function (x) { const m = (/[^\s()<>]+@[^\s()<>]+/.exec(x) || [''])[0], name = x.replace(m, '').replace(/[()<>]/g, '').trim(); if (name) L.push({ name: name, email: m }); else if (m && L.length) L[L.length - 1].email = m; });
+  return L;
+}
 function intake_(e, res) {
-  const d = { name: '', email: '', phone: '', type: '', mates: '' }, extra = [];
+  const d = { name: '', email: '', phone: '', type: '', mates: '' }, extra = [], guests = [];
   res.getItemResponses().forEach(function (r) {
     const t = r.getItem().getTitle(), v = [].concat(r.getResponse()).join(', ');
-    if (/함께|일행|동행|companion|names of your/i.test(t)) d.mates = v;
+    const g = /(?:일행|동행|guest)\s*(\d+)/i.exec(t);
+    if (g) { const i = Number(g[1]) - 1; guests[i] = guests[i] || { name: '', email: '' }; if (/이메일|메일|e-?mail/i.test(t)) guests[i].email = v.trim(); else if (v) guests[i].name = v.trim(); }
+    else if (/함께|일행|동행|companion|names of your/i.test(t)) d.mates = v;
     else if (!d.email && /이메일|메일|e-?mail/i.test(t)) d.email = v;
     else if (!d.phone && /연락처|전화|휴대폰|phone/i.test(t)) d.phone = v;
     else if (!d.type && /티켓|요금|종류|ticket/i.test(t)) d.type = v;
@@ -543,10 +568,10 @@ function intake_(e, res) {
   const T = e.prices.slice().sort(function (a, b) { return b.name.length - a.name.length; }).find(function (p) { return d.type.indexOf(p.name) === 0; }) || e.prices[0];
   const over = full_(e, all, T.size), at = res.getTimestamp ? Utilities.formatDate(res.getTimestamp(), TZ, 'yyyy-MM-dd') : today_(), total = due_(T, at);
   if (d.mates && T.size === 1) extra.push('함께 오는 분: ' + txt_(d.mates, 100));
-  const p = addAll_(e, all, T, total, d.mates.split(/[,\n;\/]+/).map(function (x) { return x.trim(); }).filter(String), { '이름': name, '이메일': email, '연락처': txt_(d.phone, 40), '요금종류': T.name, '결제상태': total > 0 ? '미결제' : '무료', '신청경로': '구글폼',
+  const p = addAll_(e, all, T, total, guests.length ? guests : team_(d.mates), { '이름': name, '이메일': email, '연락처': txt_(d.phone, 40), '요금종류': T.name, '결제상태': total > 0 ? '미결제' : '무료', '신청경로': '구글폼',
     '메모': (over ? ['정원 초과 신청'] : []).concat(extra).join(' / ').slice(0, 500), '폼응답ID': res.getId() });
   mark(p['티켓ID']); log_('구글폼', '신청: ' + p['티켓ID'] + ' ' + name);
-  if (!over && mailOk_(email)) trySend_(e, p);
+  if (!over && mailOk_(email)) sendTeam_(e, p);
   if (full_(e, all) && e['상태'] === '신청중') { e['상태'] = '마감'; save_('행사', e); try { formOpen_(e, false); } catch (x) {} log_('자동', '정원이 차서 신청을 닫음: ' + e['행사명']); }
   return true;
 }
@@ -555,13 +580,24 @@ function intake_(e, res) {
 function needQR_(p) { return active_(p) && !p['QR발송일시'] && !p['입장일시'] && p['이메일'] && PAY_DONE.indexOf(p['결제상태']) >= 0; }
 function needReminder_(p) { return active_(p) && !p['안내발송일시'] && !p['입장일시'] && p['이메일'] && PAY_DONE.indexOf(p['결제상태']) >= 0; }
 // 같은 이메일을 쓰는 일행의 QR은 메일 한 통에 모아 보냄
-function mates_(p, ready) { return group_(p, read_('참가자')).filter(function (x) { return x['이메일'] === p['이메일'] && (!ready || PAY_DONE.indexOf(x['결제상태']) >= 0); }); }
+function mates_(p, ready) { return group_(p, read_('참가자')).filter(function (x) { return String(x['이메일']).toLowerCase() === String(p['이메일']).toLowerCase() && (!ready || PAY_DONE.indexOf(x['결제상태']) >= 0); }); }
 function remind_(e, p) { const L = mates_(p, true); sendMail_(e, p, 'reminder', L); L.forEach(function (x) { x['안내발송일시'] = now_(); if (!x['QR발송일시']) x['QR발송일시'] = now_(); save_('참가자', x); }); }
+function lead_(p) { const g = group_(p, read_('참가자')); return !g.length || g[0]['티켓ID'] === p['티켓ID']; }
+// 그룹이면 이메일이 다른 사람마다 한 통씩. 아직 결제 전이면 신청자에게만 결제 안내
+function sendTeam_(e, p) {
+  const now = e['QR발송'] === '신청 즉시'; let out = 'sent';
+  if (!p['그룹'] || !(now || PAY_DONE.indexOf(p['결제상태']) >= 0)) return trySend_(e, p);
+  group_(p, read_('참가자')).map(function (x) { return x['티켓ID']; }).forEach(function (id) {
+    const x = person_(id); if (x['QR발송일시'] || !x['이메일'] || !(now || PAY_DONE.indexOf(x['결제상태']) >= 0)) return;
+    const s = trySend_(e, x); if (s !== 'sent') out = s;
+  });
+  return out;
+}
 function trySend_(e, p) {
   const ready = PAY_DONE.indexOf(p['결제상태']) >= 0 || e['QR발송'] === '신청 즉시';
   try {
     if (MailApp.getRemainingDailyQuota() < 1) return '오늘 보낼 수 있는 메일을 모두 썼어요';
-    const L = mates_(p, ready && e['QR발송'] !== '신청 즉시');
+    const L = !ready && lead_(p) ? group_(p, read_('참가자')) : mates_(p, ready && e['QR발송'] !== '신청 즉시');
     sendMail_(e, p, ready ? 'ticket' : 'payment', L);
     if (ready) L.forEach(function (x) { x['QR발송일시'] = now_(); save_('참가자', x); });
     return 'sent';
@@ -581,13 +617,13 @@ function qrBlob_(token, name) {
   return Utilities.newBlob(Utilities.base64Decode(q.createDataURL(8, 32).split(',')[1]), 'image/gif', name || 'KSAN-QR.gif');
 }
 function sendMail_(e, p, kind, list) {
-  const L = list && list.length ? list : [p], owe = L.filter(function (x) { return x['결제상태'] === '미결제'; }).reduce(function (n, x) { return n + won_(x['금액']); }, 0);
+  const L = list && list.length ? list : [p], all = group_(p, p['그룹'] ? read_('참가자') : []), boss = !all.length || all[0]['티켓ID'] === p['티켓ID'], owe = (boss ? (all.length ? all : L) : []).filter(function (x) { return x['결제상태'] === '미결제'; }).reduce(function (n, x) { return n + won_(x['금액']); }, 0);
   const S = { ticket: ['QR 티켓', '신청이 확정되었습니다. 입장할 때 아래 QR을 보여 주세요.', 'You are registered. Please show this QR code at the entrance.'],
     payment: ['신청 확인', '신청이 접수되었습니다. 결제가 확인되면 QR 티켓을 보내 드릴게요.', 'We received your registration. Your QR ticket follows once payment is confirmed.'],
     reminder: ['행사 안내', '곧 행사에서 만나요. 입장할 때 아래 QR을 보여 주세요.', 'See you soon! Please show this QR code at the entrance.'] }[kind];
   const img = { logo: Utilities.newBlob(Utilities.base64Decode(LOGO_PNG), 'image/png', 'logo.png') }, unpaid = owe > 0;
   if (kind !== 'payment') L.forEach(function (x, i) { img['qr' + i] = qrBlob_(x['QR토큰'], L.length > 1 ? 'KSAN-QR-' + (i + 1) + '.gif' : ''); });
-  const info = [['날짜', e['날짜'] + ' ' + e['시간']], ['장소', e['장소']], ['이름', p['이름']], ['티켓', (p['요금종류'] ? p['요금종류'] + ' · ' : '') + p['티켓ID'] + (L.length > 1 ? ' (' + L.length + '명)' : '')]].filter(function (x) { return String(x[1]).trim(); });
+  const info = [['날짜', e['날짜'] + ' ' + e['시간']], ['장소', e['장소']], ['이름', p['이름']], ['티켓', (p['요금종류'] ? p['요금종류'] + ' · ' : '') + p['티켓ID'] + (L.length > 1 ? ' (' + L.length + '명)' : '')], ['신청자', boss ? '' : all[0]['이름']]].filter(function (x) { return String(x[1]).trim(); });
   const html = '<div style="max-width:520px;margin:0 auto;font-family:Arial,\'Apple SD Gothic Neo\',\'Malgun Gothic\',sans-serif;color:#111;border:4px solid #111">' +
     '<div style="background:#fff;padding:18px 22px;border-bottom:4px solid #111"><img src="cid:logo" width="150" alt="KSAN"></div>' +
     '<div style="background:#FF5E2B;padding:24px 22px;border-bottom:4px solid #111"><div style="font-size:15px">' + S[0] + '</div><div style="font-size:26px;font-weight:bold;line-height:1.25">' + h_(e['행사명']) + '</div></div>' +
