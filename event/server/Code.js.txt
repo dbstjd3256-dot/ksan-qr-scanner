@@ -392,7 +392,7 @@ const API = {
     if (e.prices.some(function (p, i) { return e.prices.findIndex(function (x) { return x.name === p.name; }) !== i; })) fail_('이름이 같은 티켓이 있어요. 서로 다르게 적어 주세요.');
     e['요금표'] = e.prices.map(function (p) { return p.name + ' | ' + p.pre + ' | ' + p.door + (p.until || p.size > 1 ? ' | ' + p.early + ' | ' + p.until + ' | ' + p.size : ''); }).join('\n');
     save_('행사', e); let warn = '';
-    if (e['폼ID']) try { trigger_(e['폼ID'], e['상태'] !== '종료'); formOpen_(e, e['상태'] === '신청중'); if (before !== e['요금표']) { const f = FormApp.openById(e['폼ID']); if (f.getItems().some(function (i) { return i.getTitle() === Q_TICKET; })) ask_(e.prices, f); } } catch (x) { warn = '저장했지만 구글폼을 열거나 닫지 못했어요: ' + x.message; }
+    if (e['폼ID']) try { trigger_(e['폼ID'], e['상태'] !== '종료'); if (!formOpen_(e, e['상태'] === '신청중')) warn = STUCK; if (before !== e['요금표']) { const f = FormApp.openById(e['폼ID']); if (f.getItems().some(function (i) { return i.getTitle() === Q_TICKET; })) ask_(e.prices, f); } } catch (x) { warn = '저장했지만 구글폼을 열거나 닫지 못했어요: ' + x.message; }
     log_(who, '행사 저장: ' + e['행사ID'] + ' ' + e['행사명'] + ' (' + e['상태'] + ')');
     return { event: e['행사ID'], warn: warn };
   },
@@ -405,8 +405,8 @@ const API = {
   // 연결된 폼과 사이트가 같은지. 달라진 뒤 아직 확인하지 않았으면 changed
   compareForm: function (q) {
     const e = event_(q.event); if (!e['폼ID']) return { rows: [] };
-    const R = readForm_(FormApp.openById(e['폼ID']));
-    return { rows: compare_(e, R), warn: R.warn, ask: !R.asked && (R.ask || e.prices.some(function (p) { return p.size > 1; })), changed: PropertiesService.getScriptProperties().getProperty('FORM_' + e['행사ID']) !== sig_(R) };
+    const f = FormApp.openById(e['폼ID']), R = readForm_(f);
+    return { rows: compare_(e, R), stuck: e['상태'] === '신청중' && !f.isAcceptingResponses() ? STUCK : '', warn: R.warn, ask: !R.asked && (R.ask || e.prices.some(function (p) { return p.size > 1; })), changed: PropertiesService.getScriptProperties().getProperty('FORM_' + e['행사ID']) !== sig_(R) };
   },
   // to: 'form' 폼 내용으로 사이트를 맞춤, 'site' 사이트 내용이 맞다고 확인, 'ask' 폼에 티켓 종류 질문 넣기
   matchForm: function (q, who) {
@@ -428,7 +428,7 @@ const API = {
     // 예전 신청을 가져오지 않기로 하면 '처리함'으로 적어 둠 (30분 점검이 뒤늦게 메일을 보내지 않도록)
     if (q.skipOld) { const seen = {}; read_('폼응답').forEach(function (x) { seen[x['폼응답ID']] = 1; }); f.getResponses().forEach(function (x) { if (!seen[x.getId()]) save_('폼응답', { '폼응답ID': x.getId(), '행사ID': e['행사ID'], '티켓ID': '', '일시': now_() }); }); }
     attach_(e, f); if (q.ask) ask_(e.prices, f);
-    seenForm_(e, readForm_(f)); log_(who, '구글폼 연결: ' + e['행사명']); return { link: e['신청링크'] };
+    seenForm_(e, readForm_(f)); log_(who, '구글폼 연결: ' + e['행사명']); return { link: e['신청링크'], warn: e['상태'] === '신청중' && !f.isAcceptingResponses() ? STUCK : '' };
   },
   sync: function (q) {
     const e = event_(q.event); if (!e['폼ID']) fail_('연결된 구글폼이 없어요.');
@@ -660,7 +660,10 @@ function formOpen_(e, open, form) {
   const f = form || FormApp.openById(e['폼ID']);
   if (open && typeof f.setPublished === 'function') f.setPublished(true);
   f.setAcceptingResponses(open);
+  return !open || f.isAcceptingResponses();
 }
+// 폼에 지난 마감 날짜(또는 응답 수 제한)가 걸려 있으면 켜도 열리지 않음. 복사한 폼에서 자주 생기고, 폼 화면에서만 풀 수 있음
+const STUCK = '구글폼에 마감 날짜나 응답 수 제한이 걸려 있어 신청을 받을 수 없어요. 폼 오른쪽 위 Published(게시됨)를 누르고 "응답 받기" 스위치를 켠 뒤 저장해 주세요.';
 function trigger_(formId, on) {
   const has = ScriptApp.getProjectTriggers().filter(function (t) { return t.getTriggerSourceId() === formId; });
   if (on && has.length) return false;
@@ -820,7 +823,7 @@ function 자동점검() {
       const ev = event_(e['행사ID']), f = FormApp.openById(ev['폼ID']);
       if (trigger_(ev['폼ID'], true)) fixed.push(ev['행사명'] + ': 끊긴 폼 연결을 되살림');
       if (ev['상태'] === '신청중' && ev['날짜'] < today_()) { ev['상태'] = '마감'; save_('행사', ev); fixed.push(ev['행사명'] + ': 지난 행사라 신청을 닫음'); }
-      if (f.isAcceptingResponses() !== (ev['상태'] === '신청중')) { formOpen_(ev, ev['상태'] === '신청중', f); fixed.push(ev['행사명'] + ': 폼을 상태(' + ev['상태'] + ')에 맞춤'); }
+      if (f.isAcceptingResponses() !== (ev['상태'] === '신청중')) { if (formOpen_(ev, ev['상태'] === '신청중', f)) fixed.push(ev['행사명'] + ': 폼을 상태(' + ev['상태'] + ')에 맞춤'); else warn.push(ev['행사명'] + ': ' + STUCK); }
       const r = pull_(ev, f.getResponses(new Date(Date.now() - 7 * 864e5)), BATCH);
       const R = readForm_(f), bad = PropertiesService.getScriptProperties().getProperty('FORM_' + ev['행사ID']) === sig_(R) ? [] : compare_(ev, R).filter(function (x) { return !x.same; });
       if (bad.length) warn.push(ev['행사명'] + ': 구글폼이 바뀌어 사이트와 달라요 (' + bad.map(function (x) { return x.k; }).join(', ') + '). 행사 설정에서 확인해 주세요');
