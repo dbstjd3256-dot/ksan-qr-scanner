@@ -193,7 +193,7 @@ function ask(title,text,yes='확인'){return new Promise(res=>{const d=$('#dlg')
 /* ───── 틀 ───── */
 const VIEWS={home:'메뉴',checkin:'입장 확인',onsite:'현장 등록',status:'현황',people:'참가자',mail:'메일',events:'행사 설정',help:'사용 방법',manage:'총관리자'},BOSS={events:1,manage:1},HIDE={scan:1};
 function head(){
-  const on=!!S.role;document.body.classList.toggle('scan',on&&S.view==='scan');$('#demo').hidden=!S.demo;$('#evbox').hidden=!on;$('#nav').hidden=!on||S.view==='home';
+  const on=!!S.role;document.body.classList.toggle('scan',on&&S.view==='scan');$('#demo').hidden=!S.demo;$('#evbox').hidden=!on;$('#nav').hidden=!on||S.view==='home'&&!(S.role==='admin'&&!S.events.length);
   const sel=$('#evsel');sel.hidden=!S.events.length;sel.innerHTML=S.events.length?S.events.map(e=>`<option value="${esc(e['행사ID'])}">${esc(e['행사명'])}</option>`).join(''):'<option>행사 없음</option>';sel.value=S.event;
   const y=$('#sync');y.className=S.online?'':'bad';y.textContent=!S.online?`연결 끊김${S.queue.length?` · 대기 ${S.queue.length}`:''}`:S.queue.length?`저장 중 ${S.queue.length}`:'실시간 연결';
   $('#nav .wrap').innerHTML=Object.entries(S.role==='scan'?{scan:'QR 스캔',checkin:'이름으로 찾기'}:VIEWS).filter(([k])=>S.role==='admin'||!BOSS[k]).map(([k,v])=>`<a href="#${k}" ${k===S.view?'aria-current="page"':''}>${v}</a>`).join('');
