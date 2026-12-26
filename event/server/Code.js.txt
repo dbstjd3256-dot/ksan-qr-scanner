@@ -11,10 +11,11 @@ const TZ = 'Europe/Amsterdam';
 
 const COLS = {
   '행사': ['행사ID', '행사명', '날짜', '시간', '장소', '정원', '요금표', '환불마감', '상태', 'QR발송', '결제링크', '안내문구', '폼ID', '신청링크', '만든날', '안내발송일'],
-  '참가자': ['티켓ID', '행사ID', '이름', '이메일', '연락처', '요금종류', '금액', '결제상태', '결제방법', '신청경로', '신청일시', 'QR토큰', 'QR발송일시', '입장일시', '입장처리', '환불액', '메모', '안내발송일시', '티켓상태', '폼응답ID'],
+  '참가자': ['티켓ID', '행사ID', '이름', '이메일', '연락처', '요금종류', '금액', '결제상태', '결제방법', '신청경로', '신청일시', 'QR토큰', 'QR발송일시', '입장일시', '입장처리', '환불액', '메모', '안내발송일시', '티켓상태', '폼응답ID', '그룹'],
   '기록': ['일시', '처리자', '내용'],
   '폼응답': ['폼응답ID', '행사ID', '티켓ID', '일시'],     // 이미 처리한 신청. 참가자를 지워도 다시 들어오지 않게 함
 };
+const ADDED = { '참가자': ['그룹'] };      // 나중에 더한 열. 예전 시트에 없으면 맨 뒤에 자동으로 만듦
 const BATCH = 12;                       // 메일은 한 번에 이만큼만 보내고 화면이 이어서 요청 (그 사이에 입장 처리가 끼어들 수 있게)
 const PAY_DONE = ['무료', '결제완료'];
 // 총관리자만: 행사 설정, 삭제, 비밀번호. 메일과 티켓 취소 같은 행사 진행은 일반 임원도 할 수 있음
@@ -103,6 +104,7 @@ function read_(tab) {
   const s = book_().getSheetByName(tab);
   if (!s) fail_('"' + tab + '" 탭이 없습니다. 처음설정()을 다시 실행해 주세요.');
   const v = s.getDataRange().getValues(), head = v[0].map(String);
+  (ADDED[tab] || []).forEach(function (h) { if (head.indexOf(h) < 0) { head.push(h); s.getRange(1, head.length).setValue(h); v.forEach(function (row, i) { row[head.length - 1] = i ? '' : h; }); } });
   MEMO['h' + tab] = head;
   COLS[tab].forEach(function (h) { if (head.indexOf(h) < 0) fail_('"' + tab + '" 탭에 "' + h + '" 열이 없습니다. 열 제목을 되돌려 주세요.'); });
   const rows = [];
@@ -144,12 +146,18 @@ function drop_(tab, pred) {
 function events_() { return read_('행사').map(function (e) { e.prices = prices_(e['요금표']); return e; }); }
 function event_(id, list) { return (list || events_()).find(function (e) { return e['행사ID'] === id; }) || fail_('행사를 찾을 수 없습니다.'); }
 function person_(id) { return read_('참가자').find(function (p) { return p['티켓ID'] === id; }) || fail_('참가자를 찾을 수 없습니다.'); }
-// 요금표 한 줄에 하나: "종류 | 사전 | 현장"
+// 요금표 한 줄에 하나: "종류 | 사전 | 현장 | 얼리버드 | 얼리버드 마감일 | 인원". 뒤 세 칸은 필요할 때만. 그룹 티켓의 요금은 그룹 전체 금액
 function prices_(s) {
-  const a = String(s || '').split('\n').map(function (l) { const x = l.split('|'); return { name: txt_(x[0], 40), pre: won_(x[1]), door: won_(x[2] === undefined ? x[1] : x[2]) }; }).filter(function (x) { return x.name; });
-  return a.length ? a : [{ name: '일반', pre: 0, door: 0 }];
+  const a = String(s || '').split('\n').map(function (l) {
+    const x = l.split('|').map(function (y) { return y.trim(); }), until = /^\d{4}-\d\d-\d\d$/.test(x[4] || '') ? x[4] : '';
+    return { name: txt_(x[0], 40), pre: won_(x[1]), door: won_(x[2] === undefined ? x[1] : x[2]), early: until ? won_(x[3]) : '', until: until, size: Math.min(10, Math.max(1, Math.floor(Number(x[5]) || 1))) };
+  }).filter(function (x) { return x.name; });
+  return a.length ? a : [{ name: '일반', pre: 0, door: 0, early: '', until: '', size: 1 }];
 }
 function price_(ev, name) { return ev.prices.find(function (p) { return p.name === name; }) || ev.prices[0]; }
+function due_(T, day) { return T.until && day <= T.until ? T.early : T.pre; }         // 신청한 날짜로 얼리버드 여부를 정함
+function split_(total, n) { const c = Math.round(total * 100), b = Math.floor(c / n), out = []; for (let i = 0; i < n; i++) out.push((b + (i < c - b * n ? 1 : 0)) / 100); return out; }   // 그룹 금액을 1센트도 틀리지 않게 나눔
+function group_(p, all) { return p['그룹'] ? all.filter(function (x) { return x['그룹'] === p['그룹'] && x['행사ID'] === p['행사ID'] && active_(x); }) : [p]; }
 function active_(p) { return p['티켓상태'] === '유효'; }
 
 // ───────── 웹 화면이 부르는 곳 ─────────
@@ -261,9 +269,10 @@ const API = {
     if (!name) fail_('이름을 넣어 주세요.');
     if (email && !mailOk_(email)) fail_('이메일 주소를 확인해 주세요.');
     const all = read_('참가자');
-    if (full_(ev, all) && !q.force) return { full: true };
-    const T = price_(ev, q.type), amount = q.amount === '' || q.amount == null ? T.door : won_(q.amount);
-    const p = add_(ev, all, { '이름': name, '이메일': email, '연락처': txt_(q.phone, 40), '요금종류': T.name, '금액': amount, '결제상태': amount > 0 ? '결제완료' : '무료',
+    const T = price_(ev, q.type);
+    if (full_(ev, all, T.size) && !q.force) return { full: true };
+    const amount = q.amount === '' || q.amount == null ? T.door : won_(q.amount);
+    const p = addAll_(ev, all, T, amount, [], { '이름': name, '이메일': email, '연락처': txt_(q.phone, 40), '요금종류': T.name, '결제상태': amount > 0 ? '결제완료' : '무료',
       '결제방법': amount > 0 ? txt_(q.method, 20) : '', '신청경로': '현장', '메모': txt_(q.memo, 500), '입장일시': when_(q.time), '입장처리': who, '폼응답ID': rq });
     log_(who, '현장 등록: ' + p['티켓ID'] + ' ' + name + ' €' + amount);
     return { person: pub_(p) };
@@ -279,13 +288,15 @@ const API = {
       return { person: pub_(p), dup: true };
     }
     else {
-      p['금액'] = won_(q.amount); p['결제상태'] = p['금액'] > 0 ? '결제완료' : '무료'; p['결제방법'] = p['금액'] > 0 ? txt_(q.method, 20) : '';
+      // 그룹이면 아직 결제하지 않은 일행까지 한 번에. 받은 금액은 사람 수로 나눠 적음
+      const team = q.group ? group_(p, read_('참가자')).filter(function (x) { return x['결제상태'] === '미결제'; }) : [p], cut = split_(won_(q.amount), team.length);
+      team.forEach(function (x, i) { x['금액'] = cut[i]; x['결제상태'] = cut[i] > 0 ? '결제완료' : '무료'; x['결제방법'] = cut[i] > 0 ? txt_(q.method, 20) : ''; if (x !== p) save_('참가자', x); });
       if (q.enter && !p['입장일시']) { p['입장일시'] = when_(q.time); p['입장처리'] = who; }
     }
     save_('참가자', p);
     log_(who, '결제: ' + p['티켓ID'] + ' ' + p['이름'] + ' ' + was + ' €' + due + ' → ' + p['결제상태'] + ' €' + p['금액']);
     let mail = '';
-    if (PAY_DONE.indexOf(p['결제상태']) >= 0 && !p['QR발송일시'] && !p['입장일시'] && p['이메일']) mail = trySend_(ev, p);
+    if (PAY_DONE.indexOf(p['결제상태']) >= 0 && !p['QR발송일시'] && (!p['입장일시'] || p['그룹']) && p['이메일']) mail = trySend_(ev, p);
     return { person: pub_(p), mail: mail };
   },
   refund: function (q, who) {
@@ -351,7 +362,7 @@ const API = {
   },
   sendPending: function (q, who) {
     const ev = event_(q.event);
-    return bulk_(read_('참가자').filter(function (p) { return p['행사ID'] === q.event && needQR_(p); }), function (p) { return trySend_(ev, p); }, who, 'QR 일괄 발송');
+    return bulk_(read_('참가자').filter(function (p) { return p['행사ID'] === q.event && needQR_(p); }), function (p) { return needQR_(p) ? trySend_(ev, p) : 'sent'; }, who, 'QR 일괄 발송');
   },
   reminderTest: function (q) {
     const ev = event_(q.event); if (!mailOk_(txt_(q.to))) fail_('이메일 주소를 확인해 주세요.');
@@ -360,7 +371,7 @@ const API = {
   reminderSend: function (q, who) {
     const ev = event_(q.event);
     return bulk_(read_('참가자').filter(function (p) { return p['행사ID'] === q.event && needReminder_(p); }), function (p) {
-      remind_(ev, p); return 'sent';
+      if (needReminder_(p)) remind_(ev, p); return 'sent';
     }, who, '안내 메일');
   },
 
@@ -376,10 +387,12 @@ const API = {
     e['QR발송'] = d['QR발송'] === '신청 즉시' ? '신청 즉시' : '결제 확인 후';
     e['결제링크'] = /^https:\/\//.test(d['결제링크'] || '') ? txt_(d['결제링크'], 500) : '';
     e['안내문구'] = String(d['안내문구'] || '').slice(0, 3000).trim();
-    e.prices = prices_((d.prices || []).map(function (p) { return [String(p.name || '').replace(/[|\n]/g, ' '), won_(p.pre), won_(p.door)].join('|'); }).join('\n'));
-    e['요금표'] = e.prices.map(function (p) { return p.name + ' | ' + p.pre + ' | ' + p.door; }).join('\n');
+    const before = e['요금표'];
+    e.prices = prices_((d.prices || []).map(function (p) { return [String(p.name || '').replace(/[|\n]/g, ' '), won_(p.pre), won_(p.door), p.until ? won_(p.early) : '', p.until || '', p.size || 1].join('|'); }).join('\n'));
+    if (e.prices.some(function (p, i) { return e.prices.findIndex(function (x) { return x.name === p.name; }) !== i; })) fail_('이름이 같은 티켓이 있어요. 서로 다르게 적어 주세요.');
+    e['요금표'] = e.prices.map(function (p) { return p.name + ' | ' + p.pre + ' | ' + p.door + (p.until || p.size > 1 ? ' | ' + p.early + ' | ' + p.until + ' | ' + p.size : ''); }).join('\n');
     save_('행사', e); let warn = '';
-    if (e['폼ID']) try { trigger_(e['폼ID'], e['상태'] !== '종료'); formOpen_(e, e['상태'] === '신청중'); } catch (x) { warn = '저장했지만 구글폼을 열거나 닫지 못했어요: ' + x.message; }
+    if (e['폼ID']) try { trigger_(e['폼ID'], e['상태'] !== '종료'); formOpen_(e, e['상태'] === '신청중'); if (before !== e['요금표']) formTickets_(e, FormApp.openById(e['폼ID'])); } catch (x) { warn = '저장했지만 구글폼을 열거나 닫지 못했어요: ' + x.message; }
     log_(who, '행사 저장: ' + e['행사ID'] + ' ' + e['행사명'] + ' (' + e['상태'] + ')');
     return { event: e['행사ID'], warn: warn };
   },
@@ -391,8 +404,8 @@ const API = {
     f.addTextItem().setTitle('이메일 / Email').setHelpText('QR 티켓을 보내 드릴 주소예요.').setRequired(true)
       .setValidation(FormApp.createTextValidation().requireTextIsEmail().setHelpText('이메일 주소를 확인해 주세요.').build());
     f.addTextItem().setTitle('연락처 / Phone').setRequired(false);
-    if (e.prices.length > 1) f.addMultipleChoiceItem().setTitle('티켓 종류 / Ticket').setChoiceValues(e.prices.map(label_)).setRequired(true);
     f.addCheckboxItem().setTitle('개인정보 이용 동의 / Privacy').setHelpText('이름·이메일·연락처는 행사 운영에만 쓰고, 행사가 끝나면 지웁니다.').setChoiceValues(['동의합니다 / I agree']).setRequired(true);
+    formTickets_(e, f);
     f.setConfirmationMessage('신청해 주셔서 감사합니다. 확인 메일을 보내 드릴게요.');
     attach_(e, f); log_(who, '구글폼 만들기: ' + e['행사명']); return { link: e['신청링크'] };
   },
@@ -407,7 +420,7 @@ const API = {
     items.forEach(function (i) {
       if (prices.length || !/티켓|요금|종류|ticket/i.test(i.getTitle())) return;
       let c = []; try { c = String(i.getType()) === 'LIST' ? i.asListItem().getChoices() : i.asMultipleChoiceItem().getChoices(); } catch (x) { return; }
-      c.forEach(function (x) { const v = x.getValue(), m = /€\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:€|유로|euro)/i.exec(v), n = m ? won_(String(m[1] || m[2]).replace(',', '.')) : 0; prices.push({ name: txt_(v.replace(/[(（].*$/, ''), 40) || txt_(v, 40), pre: n, door: n }); });
+      c.forEach(function (x) { const v = x.getValue(), m = /€\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:€|유로|euro)/i.exec(v), n = m ? won_(String(m[1] || m[2]).replace(',', '.')) : 0; const k = /(\d+)\s*(?:인|명|people|persons?|pers)/i.exec(v); prices.push({ name: txt_(v.replace(/[(（].*$/, ''), 40) || txt_(v, 40), pre: n, door: n, early: '', until: '', size: k ? Math.min(10, Math.max(1, Number(k[1]))) : 1 }); });
     });
     const d = /(20\d\d)\s*[-.\/년]\s*(\d{1,2})\s*[-.\/월]\s*(\d{1,2})/.exec(all), pay = /https:\/\/\S*(?:tikkie|betaalverzoek|bunq|paypal)\S*/i.exec(all);
     return { title: title, date: d ? d[1] + '-' + pad_(d[2], 2) + '-' + pad_(d[3], 2) : '', pay: pay ? pay[0] : '', prices: prices, count: f.getResponses().length, warn: warn };
@@ -437,13 +450,33 @@ function when_(t) {                                      // 화면에서 누른 
 }
 function pad_(n, w) { return String(n).padStart(w, '0'); }
 function mailOk_(s) { return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s); }
-function label_(p) { return p.name + (p.pre > 0 ? ' (€' + p.pre + ')' : ' (무료)'); }
+function label_(p) { return p.name + (p.pre > 0 ? ' (€' + p.pre + (p.until ? ', ' + p.until + '까지 €' + p.early : '') + ')' : ' (무료)'); }
+// 사이트에서 만든 폼이면 티켓을 바꿀 때 폼의 선택지도 맞춤. 직접 만든 폼은 구조를 건드리지 않음
+const Q_TICKET = '티켓 종류 / Ticket', Q_MATES = '함께 오는 분 이름 / Names of your group';
+function formTickets_(e, f) {
+  const items = f.getItems(), find = function (t) { return items.find(function (i) { return i.getTitle() === t; }); }, own = find('개인정보 이용 동의 / Privacy'), T = find(Q_TICKET), multi = e.prices.length > 1, group = e.prices.some(function (p) { return p.size > 1; });
+  if (!own && !T) return;
+  if (multi) { const q = T ? T.asMultipleChoiceItem() : f.addMultipleChoiceItem().setTitle(Q_TICKET).setRequired(true); q.setChoiceValues(e.prices.map(label_)); if (!T && own) f.moveItem(q.getIndex(), own.getIndex()); }
+  else if (T && own) f.deleteItem(T);
+  const M = find(Q_MATES);
+  if (group && own && !M) { const q = f.addParagraphTextItem().setTitle(Q_MATES).setHelpText('그룹 티켓만 적어 주세요. 본인을 뺀 분들의 이름을 쉼표나 줄바꿈으로 나눠 주세요.'); f.moveItem(q.getIndex(), own.getIndex()); }
+  if (!group && own && M) f.deleteItem(M);
+}
 // 화면을 처음 열 때 고르는 행사: 끝나지 않은 행사 중 날짜가 가장 가까운 것
 function pick_(evs) {
   const t = today_(), live = evs.filter(function (e) { return e['상태'] !== '종료'; }).sort(function (a, b) { return a['날짜'] < b['날짜'] ? -1 : 1; });
   return live.find(function (e) { return e['날짜'] >= t; }) || live[live.length - 1] || evs[evs.length - 1];
 }
-function full_(ev, all) { return Number(ev['정원']) > 0 && all.filter(function (p) { return p['행사ID'] === ev['행사ID'] && active_(p); }).length >= Number(ev['정원']); }
+function full_(ev, all, n) { return Number(ev['정원']) > 0 && all.filter(function (p) { return p['행사ID'] === ev['행사ID'] && active_(p); }).length + (n || 1) > Number(ev['정원']); }
+// 티켓 한 장이 여러 명이면 사람 수만큼 줄과 QR을 만들고 '그룹' 열로 묶음. 대표를 돌려줌
+function addAll_(ev, all, T, total, mates, d) {
+  const cut = split_(total, T.size); let first = null;
+  for (let i = 0; i < T.size; i++) {
+    const p = add_(ev, all, Object.assign({}, d, { '금액': cut[i] }, i ? { '이름': txt_(mates[i - 1], 80) || d['이름'] + ' 일행 ' + i, '연락처': '', '폼응답ID': '', '메모': '' } : {}, first ? { '그룹': first['티켓ID'] } : {}));
+    if (!first) { first = p; if (T.size > 1) { p['그룹'] = p['티켓ID']; save_('참가자', p); } }
+  }
+  return first;
+}
 function add_(ev, all, d) {
   const n = all.reduce(function (m, p) { return p['행사ID'] === ev['행사ID'] ? Math.max(m, Number(String(p['티켓ID']).split('-')[2]) || 0) : m; }, 0) + 1;
   return save_('참가자', Object.assign({ '티켓ID': 'KSAN-' + String(ev['행사ID']).slice(1) + '-' + pad_(n, 4), '행사ID': ev['행사ID'], '신청일시': now_(), 'QR토큰': rand_(20), '티켓상태': '유효' }, d));
@@ -492,10 +525,11 @@ function pull_(e, list, max) {
 }
 // 폼 응답 한 건 → 참가자 한 줄. 질문 제목에 이름/이메일/연락처/티켓(종류·요금)이 들어 있으면 알아봅니다.
 function intake_(e, res) {
-  const d = { name: '', email: '', phone: '', type: '' }, extra = [];
+  const d = { name: '', email: '', phone: '', type: '', mates: '' }, extra = [];
   res.getItemResponses().forEach(function (r) {
     const t = r.getItem().getTitle(), v = [].concat(r.getResponse()).join(', ');
-    if (!d.email && /이메일|메일|e-?mail/i.test(t)) d.email = v;
+    if (/함께|일행|동행|companion|names of your/i.test(t)) d.mates = v;
+    else if (!d.email && /이메일|메일|e-?mail/i.test(t)) d.email = v;
     else if (!d.phone && /연락처|전화|휴대폰|phone/i.test(t)) d.phone = v;
     else if (!d.type && /티켓|요금|종류|ticket/i.test(t)) d.type = v;
     else if (!d.name && /이름|성함|성명|name/i.test(t)) d.name = v;
@@ -507,8 +541,9 @@ function intake_(e, res) {
   const dup = all.find(function (p) { return p['행사ID'] === e['행사ID'] && active_(p) && email && String(p['이메일']).toLowerCase() === email.toLowerCase() && String(p['이름']).replace(/\s/g, '') === name.replace(/\s/g, ''); });
   if (dup) { mark(dup['티켓ID']); if (String(dup['메모']).indexOf('중복 신청') < 0) { dup['메모'] = (dup['메모'] ? dup['메모'] + ' / ' : '') + '중복 신청 있음'; save_('참가자', dup); log_('구글폼', '중복 신청: ' + dup['티켓ID'] + ' ' + name); } trySend_(e, dup); return false; }   // 메일을 못 받아 다시 신청한 경우가 많아 원래 메일을 한 번 더 보냄
   const T = e.prices.slice().sort(function (a, b) { return b.name.length - a.name.length; }).find(function (p) { return d.type.indexOf(p.name) === 0; }) || e.prices[0];
-  const over = full_(e, all);
-  const p = add_(e, all, { '이름': name, '이메일': email, '연락처': txt_(d.phone, 40), '요금종류': T.name, '금액': T.pre, '결제상태': T.pre > 0 ? '미결제' : '무료', '신청경로': '구글폼',
+  const over = full_(e, all, T.size), at = res.getTimestamp ? Utilities.formatDate(res.getTimestamp(), TZ, 'yyyy-MM-dd') : today_(), total = due_(T, at);
+  if (d.mates && T.size === 1) extra.push('함께 오는 분: ' + txt_(d.mates, 100));
+  const p = addAll_(e, all, T, total, d.mates.split(/[,\n;\/]+/).map(function (x) { return x.trim(); }).filter(String), { '이름': name, '이메일': email, '연락처': txt_(d.phone, 40), '요금종류': T.name, '결제상태': total > 0 ? '미결제' : '무료', '신청경로': '구글폼',
     '메모': (over ? ['정원 초과 신청'] : []).concat(extra).join(' / ').slice(0, 500), '폼응답ID': res.getId() });
   mark(p['티켓ID']); log_('구글폼', '신청: ' + p['티켓ID'] + ' ' + name);
   if (!over && mailOk_(email)) trySend_(e, p);
@@ -519,13 +554,16 @@ function intake_(e, res) {
 // ───────── 메일 ─────────
 function needQR_(p) { return active_(p) && !p['QR발송일시'] && !p['입장일시'] && p['이메일'] && PAY_DONE.indexOf(p['결제상태']) >= 0; }
 function needReminder_(p) { return active_(p) && !p['안내발송일시'] && !p['입장일시'] && p['이메일'] && PAY_DONE.indexOf(p['결제상태']) >= 0; }
-function remind_(e, p) { sendMail_(e, p, 'reminder'); p['안내발송일시'] = now_(); if (!p['QR발송일시']) p['QR발송일시'] = now_(); save_('참가자', p); }
+// 같은 이메일을 쓰는 일행의 QR은 메일 한 통에 모아 보냄
+function mates_(p, ready) { return group_(p, read_('참가자')).filter(function (x) { return x['이메일'] === p['이메일'] && (!ready || PAY_DONE.indexOf(x['결제상태']) >= 0); }); }
+function remind_(e, p) { const L = mates_(p, true); sendMail_(e, p, 'reminder', L); L.forEach(function (x) { x['안내발송일시'] = now_(); if (!x['QR발송일시']) x['QR발송일시'] = now_(); save_('참가자', x); }); }
 function trySend_(e, p) {
   const ready = PAY_DONE.indexOf(p['결제상태']) >= 0 || e['QR발송'] === '신청 즉시';
   try {
     if (MailApp.getRemainingDailyQuota() < 1) return '오늘 보낼 수 있는 메일을 모두 썼어요';
-    sendMail_(e, p, ready ? 'ticket' : 'payment');
-    if (ready) { p['QR발송일시'] = now_(); save_('참가자', p); }
+    const L = mates_(p, ready && e['QR발송'] !== '신청 즉시');
+    sendMail_(e, p, ready ? 'ticket' : 'payment', L);
+    if (ready) L.forEach(function (x) { x['QR발송일시'] = now_(); save_('참가자', x); });
     return 'sent';
   } catch (x) { log_('자동', '메일 실패: ' + p['티켓ID'] + ' ' + x.message); return x.message; }
 }
@@ -538,29 +576,30 @@ function bulk_(list, fn, who, name) {
   log_(who, name + ': ' + sent + '통, 실패 ' + failed); return { sent: sent, failed: failed, left: list.length - sent - failed, stop: stop };
 }
 function h_(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-function qrBlob_(token) {
+function qrBlob_(token, name) {
   const q = qrcode(0, 'M'); q.addData('KSAN:' + token); q.make();
-  return Utilities.newBlob(Utilities.base64Decode(q.createDataURL(8, 32).split(',')[1]), 'image/gif', 'KSAN-QR.gif');
+  return Utilities.newBlob(Utilities.base64Decode(q.createDataURL(8, 32).split(',')[1]), 'image/gif', name || 'KSAN-QR.gif');
 }
-function sendMail_(e, p, kind) {
+function sendMail_(e, p, kind, list) {
+  const L = list && list.length ? list : [p], owe = L.filter(function (x) { return x['결제상태'] === '미결제'; }).reduce(function (n, x) { return n + won_(x['금액']); }, 0);
   const S = { ticket: ['QR 티켓', '신청이 확정되었습니다. 입장할 때 아래 QR을 보여 주세요.', 'You are registered. Please show this QR code at the entrance.'],
     payment: ['신청 확인', '신청이 접수되었습니다. 결제가 확인되면 QR 티켓을 보내 드릴게요.', 'We received your registration. Your QR ticket follows once payment is confirmed.'],
     reminder: ['행사 안내', '곧 행사에서 만나요. 입장할 때 아래 QR을 보여 주세요.', 'See you soon! Please show this QR code at the entrance.'] }[kind];
-  const img = { logo: Utilities.newBlob(Utilities.base64Decode(LOGO_PNG), 'image/png', 'logo.png') }, unpaid = p['결제상태'] === '미결제' && won_(p['금액']) > 0;
-  if (kind !== 'payment') img.qr = qrBlob_(p['QR토큰']);
-  const info = [['날짜', e['날짜'] + ' ' + e['시간']], ['장소', e['장소']], ['이름', p['이름']], ['티켓', (p['요금종류'] ? p['요금종류'] + ' · ' : '') + p['티켓ID']]].filter(function (x) { return String(x[1]).trim(); });
+  const img = { logo: Utilities.newBlob(Utilities.base64Decode(LOGO_PNG), 'image/png', 'logo.png') }, unpaid = owe > 0;
+  if (kind !== 'payment') L.forEach(function (x, i) { img['qr' + i] = qrBlob_(x['QR토큰'], L.length > 1 ? 'KSAN-QR-' + (i + 1) + '.gif' : ''); });
+  const info = [['날짜', e['날짜'] + ' ' + e['시간']], ['장소', e['장소']], ['이름', p['이름']], ['티켓', (p['요금종류'] ? p['요금종류'] + ' · ' : '') + p['티켓ID'] + (L.length > 1 ? ' (' + L.length + '명)' : '')]].filter(function (x) { return String(x[1]).trim(); });
   const html = '<div style="max-width:520px;margin:0 auto;font-family:Arial,\'Apple SD Gothic Neo\',\'Malgun Gothic\',sans-serif;color:#111;border:4px solid #111">' +
     '<div style="background:#fff;padding:18px 22px;border-bottom:4px solid #111"><img src="cid:logo" width="150" alt="KSAN"></div>' +
     '<div style="background:#FF5E2B;padding:24px 22px;border-bottom:4px solid #111"><div style="font-size:15px">' + S[0] + '</div><div style="font-size:26px;font-weight:bold;line-height:1.25">' + h_(e['행사명']) + '</div></div>' +
     '<div style="padding:22px;background:#fff;font-size:15px;line-height:1.6"><p style="margin:0 0 4px">' + h_(p['이름']) + '님, ' + S[1] + '</p><p style="margin:0 0 18px;color:#555">' + S[2] + '</p>' +
-    (img.qr ? '<p style="text-align:center;margin:0 0 18px"><img src="cid:qr" width="240" alt="QR"></p>' : '') +
+    (kind !== 'payment' ? (L.length > 1 ? '<p style="margin:0 0 14px"><b>' + L.length + '명의 QR이 모두 다릅니다.</b> 한 사람에 하나씩 나눠 주세요.</p>' : '') + L.map(function (x, i) { return '<p style="text-align:center;margin:0 0 18px"><img src="cid:qr' + i + '" width="240" alt="QR">' + (L.length > 1 ? '<br><b>' + h_(x['이름']) + '</b> <span style="color:#555">' + (i + 1) + '/' + L.length + '</span>' : '') + '</p>'; }).join('') : '') +
     '<table style="border-collapse:collapse;width:100%">' + info.map(function (x) { return '<tr><td style="padding:7px 0;border-top:1px solid #ddd;color:#555;width:64px">' + x[0] + '</td><td style="padding:7px 0;border-top:1px solid #ddd">' + h_(x[1]) + (x[0] === '장소' ? ' <a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(x[1]) + '" style="color:#b83a10;white-space:nowrap">지도 보기</a>' : '') + '</td></tr>'; }).join('') + '</table>' +
-    (unpaid ? '<p style="margin:18px 0 0"><b>결제할 금액 €' + won_(p['금액']).toFixed(2) + '</b><br>송금 메모에 <b style="background:#ffdccb;padding:2px 6px">' + h_(p['티켓ID']) + '</b> 를 꼭 적어 주세요. 이 번호로 결제를 확인합니다.<br><span style="color:#555">Please write this ticket number in the payment description.</span>' + (e['결제링크'] ? '<br><a href="' + h_(e['결제링크']) + '" style="display:inline-block;margin-top:8px;background:#111;color:#fff;padding:12px 20px;text-decoration:none">결제하기 / Pay</a>' : '') + '</p>' : '') +
+    (unpaid ? '<p style="margin:18px 0 0"><b>결제할 금액 €' + owe.toFixed(2) + '</b><br>송금 메모에 <b style="background:#ffdccb;padding:2px 6px">' + h_(p['티켓ID']) + '</b> 를 꼭 적어 주세요. 이 번호로 결제를 확인합니다.<br><span style="color:#555">Please write this ticket number in the payment description.</span>' + (e['결제링크'] ? '<br><a href="' + h_(e['결제링크']) + '" style="display:inline-block;margin-top:8px;background:#111;color:#fff;padding:12px 20px;text-decoration:none">결제하기 / Pay</a>' : '') + '</p>' : '') +
     (e['안내문구'] ? '<p style="margin:18px 0 0;white-space:pre-line">' + h_(e['안내문구']) + '</p>' : '') +
     '</div><div style="background:#F5B91E;padding:14px 22px;border-top:4px solid #111;font-size:13px">' + ORG_FULL + '<br>' + h_(contact_()) + '</div></div>';
-  const text = p['이름'] + '님, ' + S[1] + '\n\n' + e['행사명'] + '\n' + info.map(function (x) { return x[0] + ': ' + x[1]; }).join('\n') + (unpaid ? '\n\n결제할 금액: €' + won_(p['금액']).toFixed(2) + ' ' + e['결제링크'] + '\n송금 메모에 티켓 번호 ' + p['티켓ID'] + ' 를 꼭 적어 주세요.' : '') + '\n\n' + e['안내문구'] + '\n\n' + ORG_FULL;
+  const text = p['이름'] + '님, ' + S[1] + '\n\n' + e['행사명'] + '\n' + info.map(function (x) { return x[0] + ': ' + x[1]; }).join('\n') + (unpaid ? '\n\n결제할 금액: €' + owe.toFixed(2) + ' ' + e['결제링크'] + '\n송금 메모에 티켓 번호 ' + p['티켓ID'] + ' 를 꼭 적어 주세요.' : '') + '\n\n' + e['안내문구'] + '\n\n' + ORG_FULL;
   const o = { to: p['이메일'], subject: '[' + ORG + '] ' + e['행사명'] + ' ' + S[0], body: text, htmlBody: html, inlineImages: img, name: ORG, replyTo: contact_() };
-  if (img.qr) o.attachments = [img.qr.copyBlob()];
+  if (kind !== 'payment') o.attachments = L.map(function (x, i) { return img['qr' + i].copyBlob(); });
   MailApp.sendEmail(o);
 }
 
