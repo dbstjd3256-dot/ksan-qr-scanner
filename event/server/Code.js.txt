@@ -187,7 +187,7 @@ function doPost(e) {
     if (ADMIN_ONLY.indexOf(q.action) >= 0 && role !== 'admin') fail_('총관리자만 할 수 있어요.');
     const who = txt_(q.who, 30) || '임원';
     if (q.action === 'load') return out_(slim_(Object.assign({ ok: true, role: role, check: role === 'scan' ? null : JSON.parse(P.LAST_CHECK || 'null') }, API.load(q, who))));
-    const res = q.action === 'checkNow' ? { check: 자동점검() } : ['peekForm', 'compareForm'].indexOf(q.action) >= 0 ? API[q.action](q, who) : locked_(function () { return API[q.action](q, who); });   // 폼 읽기는 오래 걸려서 입장 처리를 막지 않게 함
+    const res = q.action === 'checkNow' ? { check: 자동점검('now') } : ['peekForm', 'compareForm'].indexOf(q.action) >= 0 ? API[q.action](q, who) : locked_(function () { return API[q.action](q, who); });   // 폼 읽기는 오래 걸려서 입장 처리를 막지 않게 함
     return out_(slim_(Object.assign({ ok: true, changes: LAST }, res)));
   } catch (err) {
     if (!err.user) console.error(err.stack || err);
@@ -551,7 +551,7 @@ function clock_(s) {
   return pad_(h, 2) + ':' + pad_(n, 2);
 }
 function choices_(i) { try { return (String(i.getType()) === 'LIST' ? i.asListItem() : i.asMultipleChoiceItem()).getChoices().map(function (x) { return x.getValue(); }); } catch (x) { return []; } }
-function ticketItem_(items) { return items.find(function (i) { return ['LIST', 'MULTIPLE_CHOICE'].indexOf(String(i.getType())) >= 0 && i.getTitle().length < 60 && /티켓|요금|종류|참가비|신청\s*유형|ticket|\bfee\b/i.test(i.getTitle()) && !choices_(i).every(function (v) { return /동의|agree/i.test(v); }); }); }
+function ticketItem_(items, names) { return items.find(function (i, k) { const t = names ? names[k] : i.getTitle(); return t.length < 60 && /티켓|요금|종류|참가비|신청\s*유형|ticket|\bfee\b/i.test(t) && ['LIST', 'MULTIPLE_CHOICE'].indexOf(String(i.getType())) >= 0 && !choices_(i).every(function (v) { return /동의|agree/i.test(v); }); }); }
 // "사전 8유로, 워크인 10유로, 그룹 4인 28유로"처럼 한 줄에 섞여 있으면 그룹 금액을 따로 뗌
 function feeLines_(line, before) {
   const s = norm_(line, before); if (/^[^:€]*(?:그룹|단체|group)[^:€]*:/i.test(s)) return [s];
@@ -561,8 +561,8 @@ function feeLines_(line, before) {
 }
 function readForm_(f) {
   const items = f.getItems(), warn = [], names = items.map(function (i) { return i.getTitle(); });
-  const L = [f.getDescription() || ''].concat(items.map(function (i) { return /^일행 |개인정보|privacy/i.test(i.getTitle()) || i.getTitle().slice(-G_END.length) === G_END || i.getTitle() === Q_TICKET ? '' : i.getTitle() + '\n' + (i.getHelpText() || ''); })).join('\n').split('\n').map(function (x) { return x.replace(/^[^\w가-힣€(~]+/, '').trim(); }).filter(String);
-  const R = { title: String(f.getTitle() || '').replace(/\s*[-–|:·]?\s*(?:참가\s*)?(?:신청\s*(?:서|폼|양식)?|(?:registration|sign.?up|application)(?:\s*form)?)\s*$/i, '').trim().replace(/^[<〈《「『](.+)[>〉》」』]$/, '$1').trim() || f.getTitle() || '', date: '', time: '', place: '', cap: '', refund: '', pay: '', prices: [], doors: [] };
+  const L = [f.getDescription() || ''].concat(items.map(function (i, k) { const t = names[k]; return /^일행 |개인정보|privacy/i.test(t) || t.slice(-G_END.length) === G_END || t === Q_TICKET ? '' : t + '\n' + (i.getHelpText() || ''); })).join('\n').split('\n').map(function (x) { return x.replace(/^[^\w가-힣€(~]+/, '').trim(); }).filter(String);
+  const ti = f.getTitle() || '', R = { title: String(ti).replace(/\s*[-–|:·]?\s*(?:참가\s*)?(?:신청\s*(?:서|폼|양식)?|(?:registration|sign.?up|application)(?:\s*form)?)\s*$/i, '').trim().replace(/^[<〈《「『](.+)[>〉》」』]$/, '$1').trim() || ti, date: '', time: '', place: '', cap: '', refund: '', pay: '', prices: [], doors: [] };
 
   // 날짜와 시간: "일시" 같은 말이 있는 줄을 먼저 봄. 마감일은 행사일로 보지 않음
   const not = /얼리|early|환불|refund|마감|deadline|까지|until|입금|신청\s*기간|발표/i, when = /일시|날짜|일정|언제|\bdate\b|\bwhen\b/i, N = L.map(function (x) { return norm_(x); });
@@ -582,7 +582,7 @@ function readForm_(f) {
   const all = L.join('\n'), U = /https:\/\/[^\s)>"']*(?:tikkie|betaalverzoek|bunq|paypal|mollie|revolut|ideal)[^\s)>"']*/i.exec(all); if (U) R.pay = U[0];
 
   // 참가비: 티켓 선택지가 먼저, 설명은 빠진 것을 채움
-  const T = ticketItem_(items); let own = [];
+  const T = ticketItem_(items, names); let own = [];
   if (T) own = choices_(T).map(function (v) { return Object.assign(fee_(v, R.date), { name: ticketName_(v), raw: v }); });
   const text = []; let head = false;
   L.forEach(function (x) {
@@ -798,7 +798,7 @@ function sendMail_(e, p, kind, list) {
 
 // ───────── 30분마다 스스로 점검하고 고침 ─────────
 // 한 가지씩 잠깐만 잠그므로 점검 중에도 입구에서 입장 처리를 할 수 있음. 돈과 관련된 값은 고치지 않고 알려만 줌
-function 자동점검() {
+function 자동점검(by) {                                // by: 'now' 총관리자가 누름
   const fixed = [], warn = [], t0 = Date.now();
   const step = function (name, fn) { if (Date.now() - t0 > 200000) return; try { locked_(fn); } catch (e) { warn.push(name + ': ' + e.message); } };
   let evs = []; step('행사 읽기', function () { evs = events_(); });
@@ -818,19 +818,6 @@ function 자동점검() {
       if (p['입장일시'] && p['티켓상태'] === '취소') warn.push(id + ' ' + p['이름'] + ': 취소됐는데 입장 기록이 있어요');
       if (p['입장일시'] && p['결제상태'] === '미결제') warn.push(id + ' ' + p['이름'] + ': 미결제인데 입장 기록이 있어요');
       if (won_(p['환불액']) > won_(p['금액'])) warn.push(id + ' ' + p['이름'] + ': 환불액이 낸 금액보다 커요');
-    });
-  });
-
-  evs.filter(function (e) { return e['폼ID'] && e['상태'] !== '종료'; }).forEach(function (e) {
-    step(e['행사명'] + ' 구글폼', function () {
-      const ev = event_(e['행사ID']), f = FormApp.openById(ev['폼ID']);
-      if (trigger_(ev['폼ID'], true)) fixed.push(ev['행사명'] + ': 끊긴 폼 연결을 되살림');
-      if (ev['상태'] === '신청중' && ev['날짜'] < today_()) { ev['상태'] = '마감'; save_('행사', ev); fixed.push(ev['행사명'] + ': 지난 행사라 신청을 닫음'); }
-      if (f.isAcceptingResponses() !== (ev['상태'] === '신청중')) { if (formOpen_(ev, ev['상태'] === '신청중', f)) fixed.push(ev['행사명'] + ': 폼을 상태(' + ev['상태'] + ')에 맞춤'); else warn.push(ev['행사명'] + ': ' + STUCK); }
-      const r = pull_(ev, f.getResponses(new Date(Date.now() - 7 * 864e5)), BATCH);
-      const R = readForm_(f), bad = PropertiesService.getScriptProperties().getProperty('FORM_' + ev['행사ID']) === sig_(R) ? [] : compare_(ev, R).filter(function (x) { return !x.same; });
-      if (bad.length) warn.push(ev['행사명'] + ': 구글폼이 바뀌어 사이트와 달라요 (' + bad.map(function (x) { return x.k; }).join(', ') + '). 행사 설정에서 확인해 주세요');
-      if (r.added) fixed.push(ev['행사명'] + ': 빠졌던 신청 ' + r.added + '건 가져옴');
     });
   });
 
@@ -854,6 +841,23 @@ function 자동점검() {
     });
   });
   if (notes) fixed.push('예약한 행사 안내 메일 ' + notes + '통 보냄');
+  evs.filter(function (e) { return e['폼ID'] && e['상태'] !== '종료'; }).forEach(function (e) {
+    step(e['행사명'] + ' 구글폼', function () {
+      const ev = event_(e['행사ID']), f = FormApp.openById(ev['폼ID']);
+      if (trigger_(ev['폼ID'], true)) fixed.push(ev['행사명'] + ': 끊긴 폼 연결을 되살림');
+      if (ev['상태'] === '신청중' && ev['날짜'] < today_()) { ev['상태'] = '마감'; save_('행사', ev); fixed.push(ev['행사명'] + ': 지난 행사라 신청을 닫음'); }
+      if (f.isAcceptingResponses() !== (ev['상태'] === '신청중')) { if (formOpen_(ev, ev['상태'] === '신청중', f)) fixed.push(ev['행사명'] + ': 폼을 상태(' + ev['상태'] + ')에 맞춤'); else warn.push(ev['행사명'] + ': ' + STUCK); }
+      const r = pull_(ev, f.getResponses(new Date(Date.now() - 7 * 864e5)), BATCH);
+      if (r.added) fixed.push(ev['행사명'] + ': 빠졌던 신청 ' + r.added + '건 가져옴');
+    });
+    if (by !== 'now' && c.get('read_' + e['행사ID']) || Date.now() - t0 > 200000) return;     // 폼 전체를 읽는 것은 느려서 3시간에 한 번, 입장 처리를 막지 않게 잠그지 않고
+    try {
+      const R = readForm_(FormApp.openById(e['폼ID'])), now = event_(e['행사ID']), bad = PropertiesService.getScriptProperties().getProperty('FORM_' + e['행사ID']) === sig_(R) ? [] : compare_(now, R).filter(function (x) { return !x.same; });
+      if (bad.length) warn.push(e['행사명'] + ': 구글폼이 바뀌어 사이트와 달라요 (' + bad.map(function (x) { return x.k; }).join(', ') + '). 행사 설정에서 확인해 주세요');
+      else c.put('read_' + e['행사ID'], '1', 10700);
+    } catch (x) { warn.push(e['행사명'] + ' 구글폼: ' + x.message); }
+  });
+
   if (MailApp.getRemainingDailyQuota() < 1) warn.push('오늘 보낼 수 있는 메일을 모두 썼어요');
 
   const before = (JSON.parse(PropertiesService.getScriptProperties().getProperty('LAST_CHECK') || '{}').warn) || [];   // 같은 알림을 30분마다 되풀이해 적지 않음
