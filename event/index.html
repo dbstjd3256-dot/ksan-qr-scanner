@@ -126,7 +126,7 @@ async function api(action,data={}){
     try{r=await fetch(S.url,{method:'POST',body:JSON.stringify(body),signal:c.signal})}catch{throw new Offline('인터넷이나 서버에 연결할 수 없어요.')}finally{clearTimeout(t)}
     try{j=await r.json()}catch{throw new Error('서버가 다른 화면을 보냈어요. 배포의 액세스 권한이 "모든 사용자"인지 확인해 주세요.')}
   }
-  if(!j.ok){if(j.err==='auth'){logout();throw new Error('비밀번호가 맞지 않아요.')}throw new Error(j.err)}
+  if(!j.ok){if(j.err==='auth'){S.lerr='비밀번호가 맞지 않아요. 비밀번호가 바뀌었는지 확인해 주세요.';logout();S.lerr='';throw new Error('비밀번호가 맞지 않아요.')}throw new Error(j.err)}
   return j;
 }
 /* 실시간: 화면은 바뀐 사람만 받음. pv = 사람마다 마지막으로 받은 번호 (늦게 도착한 옛 소식이 새 기록을 덮지 않게) */
@@ -205,7 +205,7 @@ function route(){stopCam();const h=location.hash.slice(1);S.view=VIEWS[h]||HIDE[
 const MARK=`<path d="M0 0H360L122 122Z" fill="#ff5e2b"/><path d="M0 0L122 122L0 184Z" fill="#f5b91e"/><path d="M0 184L122 122L360 360Z" fill="#ff5e2b"/><path d="M0 0L360 360M0 184L360 0M0 184L360 360" stroke="#111" stroke-width="14" fill="none"/>`;
 function login(){
   $('#app').innerHTML=`<div class="home"><div class="wrap"><div class="login"><div class="art"><svg viewBox="0 0 360 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${MARK}</svg></div><div><form class="stackv" id="lf"><h1>행사 운영</h1><p>총관리자나 일반 임원 비밀번호를 넣어 주세요.</p>
-  <label>비밀번호<input id="lp" type="password" required autocomplete="current-password"></label>
+  <label>비밀번호<input id="lp" type="password" required autocomplete="current-password"></label><p id="le" role="alert" style="color:var(--no);font-weight:600" ${S.lerr?'':'hidden'}>${esc(S.lerr||'')}</p>
   <label class="ck"><input type="checkbox" id="lk" checked>이 기기에서 계속 로그인</label><button class="hot" type="submit">들어가기</button>${DEMO_ONLY?'<p class="box" style="padding:12px;background:var(--tint);font-size:15px">미리보기 비밀번호<br>총관리자 <b>master</b> · 일반 임원 <b>staff</b></p>':'<button type="button" class="plain" id="lx">총관리자 비밀번호를 잊었어요</button>'}${SERVER_URL||DEMO_ONLY?'':`<details ${S.url?'':'open'}><summary style="cursor:pointer" class="mute">서버 연결 (처음 한 번만)</summary><label style="margin-top:10px">서버 주소<input id="lu" type="url" placeholder="${H}script.google.com/…/exec" value="${esc(S.url)}"></label></details>`}</form></div></div></div></div>`;
   $('#lf').onsubmit=e=>{e.preventDefault();busy(e.submitter,async()=>{if(DEMO_ONLY){S.key=$('#lp').value;S.demo=true;await load();return route()}if($('#lu'))S.url=$('#lu').value.trim();if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(S.url)&&!/^http:\/\/(localhost|127\.0\.0\.1)/.test(S.url))throw new Error('서버가 아직 연결되지 않았어요. …/exec 로 끝나는 서버 주소를 넣어 주세요.');S.key=$('#lp').value;await load();if(!S.online)throw new Error('서버에 연결할 수 없어요. 주소를 확인해 주세요.');store.set(local,'ksanevent.url',S.url);store.set(sess,'ksanevent.key',S.key);store.set(local,'ksanevent.key',$('#lk').checked?S.key:null);route();pump()})};
   if($('#lx'))$('#lx').onclick=x=>busy(x.target,forgot);
