@@ -388,7 +388,7 @@ const readRows=k=>{const no='없음',row=(n,x,z)=>[n,x||z||no,!x],pay=k.prices.s
 async function pickEvent(id){S.event=id;S.people=[];S.q='';S.filter='전체';await busy(null,reload);route()}
 async function reload(){while(loading)await new Promise(r=>setTimeout(r,60));await load()}
 async function syncForm(){let n=0,j;do{j=await api('sync');n+=j.added}while(j.more);return n}
-const needQR=p=>valid(p)&&!p['QR발송일시']&&!p['입장일시']&&!!p['이메일']&&PAID.includes(p['결제상태']),needRem=p=>valid(p)&&!p['안내발송일시']&&!p['입장일시']&&!!p['이메일']&&PAID.includes(p['결제상태']);
+const waits=p=>String(p['메모']).startsWith('정원 초과 신청')&&!p['QR발송일시'],needQR=p=>valid(p)&&!waits(p)&&!p['QR발송일시']&&!p['입장일시']&&!!p['이메일']&&PAID.includes(p['결제상태']),needRem=p=>valid(p)&&!waits(p)&&!p['안내발송일시']&&!p['입장일시']&&!!p['이메일']&&PAID.includes(p['결제상태']);
 const tick=()=>{const f=SCREEN[S.view+'_t'];if(S.role&&f&&(S.view==='home'||ev())&&$('#app').firstChild)f.call(SCREEN)};
 
 /* 한 사람이 처음부터 끝까지: 지금 해야 할 일을 순서대로 */
@@ -466,7 +466,7 @@ function person(id,atDoor){
   const act=(s,a,data,msg)=>{const b=$(s,d);if(b)b.onclick=x=>busy(b,async()=>{const j=await api(a,{id,...data()});put(j.person);take(j.changes);d.close();tick();toast(typeof msg==='function'?msg(j):msg)})},none=()=>({});
   if($('#dg'))$('#dg').onchange=x=>$('#da').value=pv(x.target.checked);const pay=en=>()=>({amount:$('#da').value,method:$('#dm').value,enter:en,group:!!$('#dg')?.checked}),pm=j=>`${$('#dg')?.checked?`그룹 ${owe.length}명 ${eur($('#da').value)}`:`${j.person['이름']}님 ${eur(j.person['금액'])}`} 결제 확인${j.person['입장일시']?', 입장 완료':j.mail==='sent'?', QR 메일을 보냈어요':''}`;
   act('#dp','pay',pay(!!atDoor),pm);act('#dp2','pay',pay(false),pm);act('#dr','refund',()=>({amount:$('#ra2').value,memo:$('#rn').value,force:!!$('#rx')?.checked}),j=>`${eur(j.person['환불액'])} 환불로 기록했어요.`);act('#dq','sendQR',none,'QR 메일을 보냈어요.');act('#dc','cancel',none,'티켓을 취소했어요.');act('#dv','restore',none,'되돌렸어요.');act('#du','pay',()=>({status:'미결제'}),'미결제로 되돌렸어요.');
-  $('#dx').onclick=()=>d.close();$('#df').onsubmit=x=>{x.preventDefault();busy(x.submitter,async()=>{const j=await api('edit',{id,name:$('#d1').value,email:$('#d2').value,phone:$('#d3').value,memo:$('#d4').value});put(j.person);take(j.changes);d.close();tick();toast('저장했어요.')})};d.showModal()}
+  $('#dx').onclick=()=>d.close();$('#df').onsubmit=x=>{x.preventDefault();busy(x.submitter,async()=>{const j=await api('edit',{id,name:$('#d1').value,email:$('#d2').value,phone:$('#d3').value,memo:$('#d4').value});put(j.person);take(j.changes);d.close();tick();toast(j.mail==='sent'?'저장하고 새 주소로 메일을 보냈어요.':j.mail?'저장했지만 메일을 보내지 못했어요.':'저장했어요.')})};d.showModal()}
 
 /* ───── 카메라와 소리 ───── */
 let wake=null,stream=null,scanT=0,lastQR='',lastAt=0,skipQR='',skipAt=0,ac;   // skipQR: 방금 취소한 QR은 화면에서 사라질 때까지 다시 읽지 않음
