@@ -656,6 +656,7 @@ function readForm_(f) {
   const has = function (re) { return names.some(function (t) { return re.test(t); }); };
   if (!f.collectsEmail() && !has(/이메일|메일|e-?mail/i)) warn.unshift('이메일 질문이 없어요. 없으면 QR 티켓을 보낼 수 없으니 폼에 "이메일" 질문을 넣어 주세요.');
   if (!has(/이름|성함|성명|name/i)) warn.unshift('이름 질문이 없어요. 폼에 "이름" 질문을 넣어 주세요.');
+  try { if (f.hasLimitOneResponsePerUser()) warn.push('폼이 "응답 횟수 1회로 제한"으로 되어 있어 구글 로그인을 한 사람만 신청할 수 있어요. 폼 설정에서 꺼 주세요.'); } catch (x) {}
   R.team = !!T && R.prices.some(function (x) { return x.size > 1; }) && !names.some(function (t) { return /일행|동행|함께|guest|companion/i.test(t); }) && !items.some(function (i) { return String(i.getType()) === 'PAGE_BREAK'; });   // 일행 칸을 넣어 줄 수 있는 폼
   R.warn = warn.filter(function (x, i) { return warn.indexOf(x) === i; }); return R;
 }
@@ -677,7 +678,13 @@ function openForm_(url) {
   if (/\/forms\/d\/e\/|forms\.gle/.test(u) || !/\/forms\/d\//.test(u)) fail_('폼 편집 화면의 주소(…/edit)를 넣어 주세요. 신청자에게 보내는 주소로는 연결할 수 없어요.');
   try { return FormApp.openByUrl(u); } catch (x) { fail_('이 폼을 열 수 없어요. 서버를 설치한 구글 계정에 편집 권한이 있는지 확인해 주세요.'); }
 }
+// 단체용(Workspace) 계정의 폼은 "우리 조직 사람만"이 기본일 수 있어, 링크가 있으면 누구나 신청할 수 있게 함
+function public_(f) {
+  try { if (!f.isPublished()) f.setPublished(true); } catch (x) {}
+  try { f.setRequireLogin(false); } catch (x) { console.warn('로그인 제한을 풀지 못함: ' + x.message); }
+}
 function attach_(e, f) {
+  public_(f);
   trigger_(f.getId(), true);
   e['폼ID'] = f.getId(); e['신청링크'] = f.getPublishedUrl(); save_('행사', e);
   try { formOpen_(e, e['상태'] === '신청중', f); } catch (x) { log_('자동', '폼 열기/닫기 실패: ' + x.message); }
