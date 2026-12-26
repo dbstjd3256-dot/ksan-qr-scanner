@@ -473,7 +473,7 @@ async function demo(q){
   if(!DB)seed();const P=DB.people,p=P.find(x=>q.token?x['QR토큰']===q.token:x['티켓ID']===q.id),ok=o=>JSON.parse(JSON.stringify({ok:true,...o})),no=err=>({ok:false,err}),me=()=>ok({person:p}),E=DB.events.find(e=>e['행사ID']===q.event),done=x=>PAID.includes(x['결제상태']);
   if(q.key!=='master'&&['saveEvent','makeForm','linkForm','purge','checkNow','resetScan','peekForm','deleteEvent','setPassword','saveSettings','adminInfo'].includes(q.action))return no('총관리자만 할 수 있어요.');
   switch(q.action){
-    case'adminInfo':{const counts={};P.forEach(x=>counts[x['행사ID']]=(counts[x['행사ID']]||0)+1);return ok({contact:'info@example.com',counts})}case'setPassword':case'saveSettings':case'resetScan':return ok({});
+    case'adminInfo':{const counts={};P.forEach(x=>counts[x['행사ID']]=(counts[x['행사ID']]||0)+1);return ok({contact:'info@example.com',counts})}case'setPassword':case'saveSettings':case'resetScan':return no('미리보기라 저장되지 않아요. 실제 사이트에서 바꿔 주세요.');
     case'deleteEvent':{if(q.confirm!==E['행사명'])return no('행사 이름이 맞지 않아 지우지 않았어요.');const n=P.length;DB.people=P.filter(x=>x['행사ID']!==q.event);DB.events=DB.events.filter(x=>x!==E);return ok({count:n-DB.people.length})}
     case'batch':{const o=[];for(const x of q.ops)o.push(await demo({...x,who:q.who,key:q.key}));return ok({results:o})}case'poll':return ok({v:0,changes:[]});case'checkNow':return ok({check:{time:stamp(),fixed:[],warn:[]}});
     case'load':{if(q.key!=='master'&&q.key!=='staff')return no('auth');const id=E?q.event:DB.events[0]?.['행사ID']||'';return ok({role:q.key==='master'?'admin':'staff',event:id,events:DB.events,people:P.filter(x=>x['행사ID']===id),quota:87})}
