@@ -29,7 +29,15 @@ label{display:block;font-size:14px;font-weight:600}label>input,label>select,labe
 .tag{display:inline-block;padding:2px 9px;font-size:13px;font-weight:600;border:1.5px solid var(--k);white-space:nowrap}.t-ok{background:#d9f0e4}.t-wait{background:var(--mid)}.t-off{background:#eee;color:var(--mute);border-color:#aaa}.t-y{background:var(--y)}.t-early{background:#ffb999}.t-door{background:#e9e9e9}.res h2 .tag{font-size:18px;padding:4px 12px;background:var(--w);color:var(--k);vertical-align:middle;margin-left:6px}.res h2 .t-y{background:var(--y)}.res h2 .t-early{background:#ffb999}.res.warn h2 .t-y{background:var(--w)}
 [hidden]{display:none!important}
 @media(max-width:560px){.g2.f{grid-template-columns:minmax(0,1fr)}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* 작은 움직임: 누른 것에 대한 반응만, 0.3초 안에. 동작 줄이기를 켠 기기에서는 나오지 않음 */
+button,nav a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button{transition:transform .09s,background-color .15s}button:active:not(:disabled):not(.tile):not([data-l]):not(.logo){transform:translateY(2px)}
+.tile b,.tile span,.tile .qi,[data-l]>*{transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+@media(hover:hover){.tile:hover b,.tile:hover span{transform:translateX(6px)}.tile:hover .qi{transform:translateY(-5px)}}
+.tile:active b,.tile:active span{transform:translateX(6px)}.tile:active .qi{transform:scale(.94)}.tile:active{background-color:var(--mid)}.tile.boss:active{background-color:#3a3330}[data-l]:active>*{transform:translateY(2px)}
+nav .wrap{position:relative}nav a{position:relative;z-index:1}nav .pill{position:absolute;z-index:0;top:0;bottom:0;background:var(--k);transform-origin:0 0}nav .sl a[aria-current]{background:none}
+.ck1{width:.95em;height:.95em;vertical-align:-.1em;margin-right:.3em}.ck1 path{fill:none;stroke:currentColor;stroke-width:4;stroke-dasharray:30;animation:draw .28s ease-out both}@keyframes draw{from{stroke-dashoffset:30}to{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}button:active,.tile *,[data-l]>*{transform:none!important}}
 #app{flex:1 0 auto;display:flex;flex-direction:column}#app>*{width:100%}#app>.home{flex:1}
 </style>
 </head>
@@ -57,7 +65,7 @@ main{padding-block:clamp(20px,3vw,36px)}
 .frame{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px;background:var(--k);border:8px solid var(--k)}
 .tile{position:relative;overflow:hidden;border:0;text-align:left;padding:clamp(16px,2vw,26px);background:var(--w);display:flex;flex-direction:column;justify-content:flex-end;gap:3px;font-weight:400;min-height:150px}
 .tile b{font-size:clamp(20px,2.2vw,28px);line-height:1.2;position:relative}.tile span{font-size:15px;position:relative}.tile svg{position:absolute;inset:0;width:100%;height:100%}
-.tile .qi{inset:auto;top:22%;right:8%;width:clamp(96px,14vw,180px);height:auto}.tile:hover{background:var(--tint)}.tile:hover .shift{transform:translateX(10px)}.shift{transition:transform .18s}
+.tile .qi{inset:auto;top:22%;right:8%;width:clamp(96px,14vw,180px);height:auto}.tile:hover{background:var(--tint)}
 .t1{grid-column:span 8;grid-row:span 2;min-height:clamp(300px,42vw,440px)}.t1 b{font-size:clamp(32px,4.6vw,56px);letter-spacing:-.03em}.t1 span{font-size:17px}
 .t2{grid-column:span 4;background:var(--y)}.t2:hover{background:#ffcb45}.t3{grid-column:span 4}.t4{grid-column:span 4;min-height:118px}.adm .t4{grid-column:span 3}.tile.boss{grid-column:1/-1;min-height:64px;background:var(--k);color:#fff;flex-direction:row;align-items:center;justify-content:space-between}.tile.boss:hover{background:#3a3330}.tile.boss b{font-size:20px}
 .big{font-size:clamp(38px,5vw,60px)!important;font-weight:300;line-height:1;letter-spacing:-.04em}
@@ -205,16 +213,26 @@ function ask(title,text,yes='확인'){return new Promise(res=>{const d=$('#dlg')
 
 /* ───── 틀 ───── */
 const VIEWS={home:'메뉴',checkin:'입장 확인',onsite:'현장 등록',status:'현황',people:'참가자',mail:'메일',events:'행사 설정',help:'사용 방법',manage:'총관리자'},BOSS={events:1,manage:1},HIDE={scan:1};
+const still=()=>matchMedia('(prefers-reduced-motion:reduce)').matches,EASE='cubic-bezier(.2,.8,.2,1)';
+/* 숫자가 바뀌었을 때만 새 숫자가 살짝 올라옴 */
+const seen={},bump=(k,el,v)=>{const id=S.event+k;if(el&&seen[id]!==undefined&&seen[id]!==v&&!still())el.animate?.([{transform:'translateY(35%)',opacity:0},{transform:'none',opacity:1}],{duration:240,easing:EASE});seen[id]=v};
+let navAt=null;document.addEventListener('touchstart',()=>{},{passive:true});
+function slideNav(){
+  const w=$('#nav .wrap'),a=$('[aria-current]',w);if(!a||$('#nav').hidden){navAt=null;return}
+  const now={v:S.view,x:a.offsetLeft,w:a.offsetWidth},old=navAt;navAt=now;const left=now.x-(w.clientWidth-now.w)/2;
+  if(!old||old.v===now.v||still()||!w.animate){w.scrollLeft=left;return}
+  w.scrollTo({left,behavior:'smooth'});const p=document.createElement('i');p.className='pill';p.style.cssText=`left:${now.x}px;width:${now.w}px`;w.append(p);w.classList.add('sl');
+  const end=()=>{p.remove();if(!$('.pill',w))w.classList.remove('sl')};a.animate([{color:'#111'},{color:'#fff'}],{duration:180});const m=p.animate([{transform:`translateX(${old.x-now.x}px) scaleX(${old.w/now.w})`},{transform:'none'}],{duration:220,easing:EASE});m.onfinish=m.oncancel=end}
 function head(){
   const on=!!S.role;document.body.classList.toggle('scan',on&&S.view==='scan');$('#demo').hidden=!S.demo;$('#evbox').hidden=!on;$('#nav').hidden=!on||S.view==='home'&&!(S.role==='admin'&&!S.events.length);
   const sel=$('#evsel');sel.hidden=!S.events.length;sel.innerHTML=S.events.length?S.events.map(e=>`<option value="${esc(e['행사ID'])}">${esc(evName(e))}</option>`).join(''):'<option>행사 없음</option>';sel.value=S.event;
   const y=$('#sync');y.className=S.online?'':'bad';y.textContent=!S.online?`연결 끊김${S.queue.length?` · 대기 ${S.queue.length}`:''}`:S.queue.length?`저장 중 ${S.queue.length}`:'실시간 연결';
-  $('#nav .wrap').innerHTML=Object.entries(S.role==='scan'?{scan:'QR 스캔',checkin:'이름으로 찾기'}:VIEWS).filter(([k])=>S.role==='admin'||!BOSS[k]).map(([k,v])=>`<a href="#${k}" ${k===S.view?'aria-current="page"':''}>${v}</a>`).join('');
+  const nw=$('#nav .wrap'),nx=nw.scrollLeft;nw.classList.remove('sl');nw.innerHTML=Object.entries(S.role==='scan'?{scan:'QR 스캔',checkin:'이름으로 찾기'}:VIEWS).filter(([k])=>S.role==='admin'||!BOSS[k]).map(([k,v])=>`<a href="#${k}" ${k===S.view?'aria-current="page"':''}>${v}</a>`).join('');nw.scrollLeft=nx;
 }
 function go(v){location.hash==='#'+v?route():location.hash=v}
 function route(){stopCam();const h=location.hash.slice(1);S.view=VIEWS[h]||HIDE[h]?h:'home';if(S.role==='scan'&&S.view!=='checkin')S.view='scan';if(BOSS[S.view]&&S.role==='staff')S.view='home';head();if(!S.role)return login();
   if(!ev()&&!['home','events','help','manage'].includes(S.view)){$('#app').innerHTML=`<main class="wrap stackv"><h1>아직 행사가 없어요</h1><p>${S.role==='admin'?'행사 설정에서 첫 행사를 만들어 주세요.':'총관리자가 행사를 만들면 여기에 나와요.'}</p>${S.role==='admin'?'<div><button class="hot" id="mk">행사 설정으로</button></div>':''}</main>`;if($('#mk'))$('#mk').onclick=()=>go('events');return}
-  SCREEN[S.view]();scrollTo(0,0);$('#nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'center'})}
+  SCREEN[S.view]();scrollTo(0,0);slideNav()}
 const MARK=`<path d="M0 0H360L122 122Z" fill="#ff5e2b"/><path d="M0 0L122 122L0 184Z" fill="#f5b91e"/><path d="M0 184L122 122L360 360Z" fill="#ff5e2b"/><path d="M0 0L360 360M0 184L360 0M0 184L360 360" stroke="#111" stroke-width="14" fill="none"/>`;
 function login(){
   $('#app').innerHTML=`<div class="home"><div class="wrap"><div class="login"><div class="art"><svg viewBox="0 0 360 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${MARK}</svg></div><div><form class="stackv" id="lf"><h1>행사 운영</h1>
@@ -238,13 +256,13 @@ const SCREEN={
 home(){
   if(!S.events.length&&S.role==='admin')return this.events('new');
   $('#app').innerHTML=`<div class="home"><div class="wrap"><div class="frame ${S.role==='admin'?'adm':''}">
-  <button class="tile t1" data-go="checkin"><svg viewBox="0 0 800 440" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><g class="shift"><path d="M-20 0H760L245 150Z" fill="#ff5e2b"/><path d="M-20 0L245 150L-20 236Z" fill="#f5b91e"/><path d="M-20 0L840 490M-20 236L780 -5" stroke="#111" stroke-width="13" fill="none"/></g></svg><svg class="qi" viewBox="-8 -8 176 176" aria-hidden="true"><g stroke="#111" stroke-width="13" fill="none"><path d="M0 46V0H46M114 0H160V46M160 114V160H114M46 160H0V114"/><path d="M40 40H72V72H40ZM92 40H120V68M40 94H68V120M92 92H120V120H92Z" stroke-width="10"/></g></svg><b>입장 확인</b><span>QR 스캔, 이름이나 번호로 찾기</span></button>
+  <button class="tile t1" data-go="checkin"><svg viewBox="0 0 800 440" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><g><path d="M-20 0H760L245 150Z" fill="#ff5e2b"/><path d="M-20 0L245 150L-20 236Z" fill="#f5b91e"/><path d="M-20 0L840 490M-20 236L780 -5" stroke="#111" stroke-width="13" fill="none"/></g></svg><svg class="qi" viewBox="-8 -8 176 176" aria-hidden="true"><g stroke="#111" stroke-width="13" fill="none"><path d="M0 46V0H46M114 0H160V46M160 114V160H114M46 160H0V114"/><path d="M40 40H72V72H40ZM92 40H120V68M40 94H68V120M92 92H120V120H92Z" stroke-width="10"/></g></svg><b>입장 확인</b><span>QR 스캔, 이름이나 번호로 찾기</span></button>
   <button class="tile t2" data-go="onsite"><b>현장 등록</b><span>신청 없이 온 분, 결제와 환불</span></button>
   <button class="tile t3" data-go="status"><b class="big num" id="hc"></b><b>현황 대시보드</b></button>
   <button class="tile t4" data-go="people"><b>참가자</b><span id="hp"></span></button><button class="tile t4" data-go="mail"><b>메일</b><span>QR 티켓, 행사 전 안내</span></button>${S.role==='admin'?'<button class="tile t4" data-go="events"><b>행사 설정</b><span>구글폼, 요금, 장소</span></button>':''}<button class="tile t4" data-go="help"><b>사용 방법</b><span>진행 순서</span></button>${S.role==='admin'?'<button class="tile boss" data-go="manage"><b>총관리자</b><span>비밀번호, 행사 삭제, 자동 점검</span></button>':''}</div>
   <div class="row sp" style="margin-top:14px"><span>${S.role==='admin'?'총관리자':'일반 임원'}</span><span id="hk"></span><button class="plain" id="lo">나가기</button></div></div></div>`;
   $$('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));$('#lo').onclick=logout;this.home_t()},
-home_t(){if(!$('#hc'))return;const k=S.check;$('#hk').textContent=k?`자동 점검 ${hm(k.time)} · ${k.warn.length?`확인할 것 ${k.warn.length}건`:k.fixed.length?`${k.fixed.length}건 고침`:'이상 없음'}`:S.demo?'자동 점검은 30분마다 돌아요':'';const c=count();$('#hc').textContent=`${c.in} / ${c.all}`;$('#hp').textContent=c.wait?`미결제 ${c.wait}명`:`신청 ${c.all}명`},
+home_t(){if(!$('#hc'))return;const k=S.check;$('#hk').textContent=k?`자동 점검 ${hm(k.time)} · ${k.warn.length?`확인할 것 ${k.warn.length}건`:k.fixed.length?`${k.fixed.length}건 고침`:'이상 없음'}`:S.demo?'자동 점검은 30분마다 돌아요':'';const c=count();$('#hc').textContent=`${c.in} / ${c.all}`;bump('hc',$('#hc'),c.in);$('#hp').textContent=c.wait?`미결제 ${c.wait}명`:`신청 ${c.all}명`},
 
 checkin(){
   $('#app').innerHTML=`<main class="wrap"><div class="row sp"><h1>입장 확인</h1><div class="row"><p class="num" id="cc" style="font-size:22px"></p><button id="ph">휴대폰으로 스캔</button></div></div><div class="two"><div class="stackv">
@@ -261,7 +279,7 @@ checkin(){
     $('#hits').innerHTML=h.slice(0,12).map(p=>`<li><span><b>${esc(p['이름'])}</b> <span class="mute">${esc(p['티켓ID'])}</span><br>${payTag(p)}${p['입장일시']?` <span class="tag t-ok">${hm(p['입장일시'])} 입장</span>`:''}</span><button data-id="${esc(p['티켓ID'])}">입장</button></li>`).join('');
     $$('#hits button').forEach(b=>b.onclick=()=>{$('#hits').innerHTML='';$('#ci').value='';this.enter({id:b.dataset.id})})};
   this.checkin_t();if(matchMedia('(hover:hover)').matches)$('#ci').focus()},
-checkin_t(){const c=count();$('#cc').textContent=S.view==='scan'?`${c.in} / ${c.all}`:`${c.in} / ${c.all}명 입장`;if(!$('#rec'))return;
+checkin_t(){const c=count();$('#cc').textContent=S.view==='scan'?`${c.in} / ${c.all}`:`${c.in} / ${c.all}명 입장`;bump('cc',$('#cc'),c.in);if(!$('#rec'))return;
   const all=S.people.filter(valid),r=all.filter(p=>p['입장일시']).sort((a,b)=>a['입장일시']<b['입장일시']?1:-1),w=all.filter(p=>!p['입장일시']).sort((a,b)=>a['이름'].localeCompare(b['이름'],'ko')),put=(el,h)=>{if(el._h!==h){const y=el.scrollTop;el.innerHTML=el._h=h;el.scrollTop=y}};
   $('#nin').textContent=r.length+'명';$('#nout').textContent=w.length+'명';
   put($('#rec'),r.map(p=>`<li><span><b>${esc(p['이름'])}</b> ${kindTag(p)}<br><span class="mute num">${hm(p['입장일시'])} · ${esc(p['입장처리']||S.who)}</span></span><button class="plain" data-u="${esc(p['티켓ID'])}">입장 취소</button></li>`).join('')||'<li class="mute">없음</li>');
@@ -273,7 +291,7 @@ scan(){$('#app').innerHTML=`<div class="scanv" id="sv"><div class="top"><button 
 scan_t(){this.checkin_t();const l=S.people.filter(p=>p['입장일시']&&valid(p)&&p['입장처리']===S.who).sort((a,b)=>a['입장일시']<b['입장일시']?1:-1).slice(0,3);
   $('#mine').innerHTML=l.length?l.map(p=>`<li><span><b>${esc(p['이름'])}</b> ${kindTag(p)} <span class="mute num">${p['입장일시'].slice(11)}</span></span><button data-m="${esc(p['티켓ID'])}">입장 취소</button></li>`).join(''):'<li class="mute">입장 기록 없음</li>';
   $$('[data-m]').forEach(b=>b.onclick=()=>{const p=S.people.find(x=>x['티켓ID']===b.dataset.m);if(!p)return;enqueue({action:'undo',id:p['티켓ID']});this.scan_t();this.result('','입장을 취소했어요',p['이름']+'님은 아직 입장하지 않은 상태예요.','<button id="re">잘못 눌렀어요, 다시 입장</button>');$('#re').onclick=()=>this.enter({id:p['티켓ID']})});$('#ss1').textContent=S.online?(S.queue.length?'저장 중':'실시간'):'연결 끊김'},
-result(cls,t,s,html='',p){const r=$('#res');if(!r)return;if(cls!=='pay')this.wait=false;r.className='res '+cls;const f=$('#sv');if(f){f.className='scanv '+(cls==='ok'?'f-ok':cls?'f-no':'');clearTimeout(this.ft);this.ft=setTimeout(()=>f.className='scanv',900)}if(S.role==='scan')html=html.replace('<button data-on>현장 등록</button>','');r.innerHTML=`<h2>${esc(t)}${p?` ${bigTag(p)}`:''}</h2><p>${esc(s)}</p>${html?`<div class="row" style="margin-top:14px">${html}</div>`:''}`;$('[data-on]',r)&&($('[data-on]',r).onclick=()=>go('onsite'))},
+result(cls,t,s,html='',p){const r=$('#res');if(!r)return;if(cls!=='pay')this.wait=false;r.className='res '+cls;const f=$('#sv');if(f){f.className='scanv '+(cls==='ok'?'f-ok':cls?'f-no':'');clearTimeout(this.ft);this.ft=setTimeout(()=>f.className='scanv',900)}if(S.role==='scan')html=html.replace('<button data-on>현장 등록</button>','');r.innerHTML=`<h2>${cls==='ok'?'<svg class="ck1" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13l6 6L21 5"/></svg>':''}${esc(t)}${p?` ${bigTag(p)}`:''}</h2><p>${esc(s)}</p>${html?`<div class="row" style="margin-top:14px">${html}</div>`:''}`;$('[data-on]',r)&&($('[data-on]',r).onclick=()=>go('onsite'))},
 async enter(k){
   let p=S.people.find(x=>k.token?x['QR토큰']===k.token:x['티켓ID']===k.id),r,name;
   if(p)r=!valid(p)?'cancelled':p['입장일시']?'already':!PAID.includes(p['결제상태'])?'unpaid':'ok';
@@ -322,11 +340,12 @@ onsite_t(){const e=ev(),c=count(),n=Number(e['정원']),T=e.prices.find(p=>p.nam
   $('#wc').textContent=w.filter(valid).length+'명';if(W.dataset.h!==h){W.dataset.h=h;W.innerHTML=h}},
 
 status(){$('#app').innerHTML=`<main class="wrap"><div class="row sp"><h1>현황</h1><p class="mute" id="st"></p></div><div class="stats num" id="ss"></div><div class="two"><div class="stackv"><section class="box"><div class="row sp"><h2 id="sh"></h2><b class="num" id="sc"></b></div><ul class="list ten" id="sn"></ul></section></div><div class="stackv"><section class="box"><h2 style="margin-bottom:12px">정산</h2><div class="sum num" id="sm"></div></section><section class="box" ${ev().prices.length<2?'hidden':''}><h2 style="margin-bottom:8px">티켓 종류</h2><div id="sy"></div></section></div></div></main>`;
-  $('#ss').onclick=x=>{const b=x.target.closest('[data-l]');if(b){this.pick=b.dataset.l;this.status_t();$('#sn').scrollTop=0}};$('#sn').onclick=x=>{const b=x.target.closest('[data-p]');if(b)person(b.dataset.p)};this.status_t()},
+  $('#ss').onclick=x=>{const b=x.target.closest('[data-l]');if(b){this.pick=b.dataset.l;this.status_t();$('#sn').scrollTop=0;$(`[data-l="${this.pick}"]`).focus({preventScroll:true})}};$('#sn').onclick=x=>{const b=x.target.closest('[data-p]');if(b)person(b.dataset.p)};this.status_t()},
 status_t(){const c=count(),e=ev(),a=S.people.filter(valid),n=Number(e['정원']);$('#st').textContent=stamp().slice(11)+' 기준';
   const ko=(x,y)=>x['이름'].localeCompare(y['이름'],'ko',{numeric:true}),by=k=>(x,y)=>String(y[k]).localeCompare(String(x[k])),put=(id,h)=>{const x=$(id);if(x.dataset.h!==h){x.dataset.h=h;x.innerHTML=h}},when=t=>`<span class="mute num">${t}</span>`;
   const L={'입장':[c.in,a.filter(p=>p['입장일시']).sort(by('입장일시')),p=>when(hm(p['입장일시'])),'아직 입장한 분이 없어요.'],'아직 안 온 분':[c.out,a.filter(p=>!p['입장일시']).sort(ko),payTag,a.length?'모두 입장했어요.':'신청한 분이 없어요.'],'미결제':[c.wait,a.filter(p=>p['결제상태']==='미결제').sort(ko),payTag,'미결제인 분이 없어요.'],'신청':[c.all,[...a].reverse().sort(by('신청일시')),payTag,'신청한 분이 없어요.',n?`남은 자리 ${Math.max(0,n-c.all)}`:'']},k=L[this.pick]?this.pick:'아직 안 온 분',l=L[k];
   put('#ss',Object.entries(L).map(([x,v])=>`<button data-l="${x}" aria-pressed="${x===k}"><strong>${v[0]}</strong><span>${x}</span>${v[4]?`<small>${v[4]}</small>`:''}</button>`).join(''));
+  Object.entries(L).forEach(([x,v])=>bump('l'+x,$(`[data-l="${x}"] strong`),v[0]));
   $('#sh').textContent=k;$('#sc').textContent=l[0]+'명';put('#sn',l[1].length?l[1].map(p=>`<li><button class="who" data-p="${esc(p['티켓ID'])}"><span><b>${esc(p['이름'])}</b> ${kindTag(p)}</span>${l[2](p)}</button></li>`).join(''):`<li class="mute">${l[3]}</li>`);
   const paid=S.people.filter(p=>['결제완료','환불'].includes(p['결제상태'])),sum=(l,f)=>l.reduce((s,p)=>s+(Number(p[f])||0),0),g={};paid.forEach(p=>{const k=p['결제방법']||'방법 미기록';g[k]=(g[k]||0)+Number(p['금액']||0)});const back=sum(paid,'환불액'),tot=sum(paid,'금액');
   $('#sm').innerHTML=Object.entries(g).map(([k,v])=>`<span>${esc(k)}</span><span>${eur(v)}</span>`).join('')+`<span>환불</span><span>−${eur(back)}</span><b class="t">남은 금액</b><b class="t">${eur(tot-back)}</b><span class="mute">아직 받지 않은 금액</span><span class="mute">${eur(sum(a.filter(p=>p['결제상태']==='미결제'),'금액'))}</span>`;
