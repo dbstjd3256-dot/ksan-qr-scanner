@@ -360,13 +360,13 @@ const API = {
   sendQR: function (q, who) {
     const p = person_(q.id); if (!active_(p)) fail_('취소된 티켓이에요.');
     if (!p['이메일']) fail_('이메일 주소가 없어요.');
-    if (PAY_DONE.indexOf(p['결제상태']) < 0) fail_('아직 결제가 확인되지 않았어요.');
-    const r = trySend_(event_(p['행사ID']), p); if (r !== 'sent') fail_('메일을 보내지 못했어요: ' + r);
+    const e = event_(p['행사ID']); if (!done_(p) && !atOnce_(e)) fail_('아직 결제가 확인되지 않았어요.');
+    const r = trySend_(e, p); if (r !== 'sent') fail_('메일을 보내지 못했어요: ' + r);
     log_(who, 'QR 메일 발송: ' + p['티켓ID']); return { person: pub_(p) };
   },
   sendPending: function (q, who) {
     const ev = event_(q.event);
-    return bulk_(read_('참가자').filter(function (p) { return p['행사ID'] === q.event && needQR_(p); }), function (p) { return needQR_(p) ? trySend_(ev, p) : 'sent'; }, who, 'QR 일괄 발송');
+    return bulk_(read_('참가자').filter(function (p) { return p['행사ID'] === q.event && needQR_(p, ev); }), function (p) { return needQR_(p, ev) ? trySend_(ev, p) : 'sent'; }, who, 'QR 일괄 발송');
   },
   reminderTest: function (q) {
     const ev = event_(q.event); if (!mailOk_(txt_(q.to))) fail_('이메일 주소를 확인해 주세요.');
@@ -756,11 +756,13 @@ function intake_(e, res) {
 
 // ───────── 메일 ─────────
 function waits_(p) { return String(p['메모']).indexOf('정원 초과 신청') === 0 && !p['QR발송일시']; }      // 정원이 찬 뒤 신청해 임원의 확인을 기다림
-function needQR_(p) { return active_(p) && !waits_(p) && !p['QR발송일시'] && !p['입장일시'] && p['이메일'] && PAY_DONE.indexOf(p['결제상태']) >= 0; }
-function needReminder_(p) { return active_(p) && !waits_(p) && !p['안내발송일시'] && !p['입장일시'] && p['이메일'] && PAY_DONE.indexOf(p['결제상태']) >= 0; }
+function done_(p) { return PAY_DONE.indexOf(p['결제상태']) >= 0; }
+function atOnce_(e) { return !!e && e['QR발송'] === '신청 즉시'; }                                             // 결제 전에도 QR을 보내는 행사. 결제하지 않으면 입구에서 미결제로 나옴
+function needQR_(p, e) { return active_(p) && !waits_(p) && !p['QR발송일시'] && !p['입장일시'] && p['이메일'] && (done_(p) || atOnce_(e)); }
+function needReminder_(p) { return active_(p) && !waits_(p) && !p['안내발송일시'] && !p['입장일시'] && p['이메일'] && (done_(p) || !!p['QR발송일시']); }   // QR을 이미 받은 미결제자도 포함
 // 같은 이메일을 쓰는 일행의 QR은 메일 한 통에 모아 보냄
 function mates_(p, ready) { return group_(p, read_('참가자')).filter(function (x) { return String(x['이메일']).toLowerCase() === String(p['이메일']).toLowerCase() && (!ready || PAY_DONE.indexOf(x['결제상태']) >= 0); }); }
-function remind_(e, p) { const L = mates_(p, true); sendMail_(e, p, 'reminder', L); L.forEach(function (x) { x['안내발송일시'] = now_(); if (!x['QR발송일시']) x['QR발송일시'] = now_(); save_('참가자', x); }); }
+function remind_(e, p) { const L = mates_(p).filter(function (x) { return done_(x) || x['QR발송일시']; }); sendMail_(e, p, 'reminder', L); L.forEach(function (x) { x['안내발송일시'] = now_(); if (!x['QR발송일시']) x['QR발송일시'] = now_(); save_('참가자', x); }); }
 function lead_(p) { const g = group_(p, read_('참가자')); return !g.length || g[0]['티켓ID'] === p['티켓ID']; }
 // 그룹이면 이메일이 다른 사람마다 한 통씩. 아직 결제 전이면 신청자에게만 결제 안내
 function sendTeam_(e, p) {
@@ -803,12 +805,12 @@ function qrBlob_(token, name, margin) {
 }
 function sendMail_(e, p, kind, list) {
   const L = list && list.length ? list : [p], all = group_(p, p['그룹'] ? read_('참가자') : []), boss = !all.length || all[0]['티켓ID'] === p['티켓ID'];
-  const owe = (boss ? (all.length ? all : L) : []).filter(function (x) { return x['결제상태'] === '미결제'; }).reduce(function (n, x) { return n + won_(x['금액']); }, 0), unpaid = owe > 0, qr = kind !== 'payment', team = L.length > 1;
+  const owe = (boss ? (all.length ? all : L) : []).filter(function (x) { return x['결제상태'] === '미결제'; }).reduce(function (n, x) { return n + won_(x['금액']); }, 0), unpaid = owe > 0, qr = kind !== 'payment', team = L.length > 1, due = qr && L.some(function (x) { return x['결제상태'] === '미결제'; });
   const name = String(p['이름']).replace(/^참가자 #\d+ \((.+)\)$/, '$1'), ev = '&lt;<b>' + h_(e['행사명']) + '</b>&gt;', no = function (x) { const m = /^참가자 #(\d+)/.exec(x['이름']); return m ? Number(m[1]) : Math.max(0, all.findIndex(function (y) { return y['티켓ID'] === x['티켓ID']; })) + 1; };
   const S = {
-    ticket: ['신청 완료 및 입장 안내', ev + '에 신청해 주셔서 감사합니다.<br>' + h_(name) + '님의 행사 신청이 완료되었습니다. 행사 당일 입구에서 아래 <b>QR 코드</b>를 보여 주세요.', 'Your registration is confirmed. Please show the QR code below at the entrance.'],
+    ticket: due ? ['신청 확인 및 결제 안내', ev + '에 신청해 주셔서 감사합니다.<br>신청이 접수되어 입장용 <b>QR 티켓</b>을 함께 보내 드립니다. <b>결제가 확인되어야 입장하실 수 있습니다.</b>', 'We received your registration. Your QR ticket is below, but it only works once your payment is confirmed.'] : ['신청 완료 및 입장 안내', ev + '에 신청해 주셔서 감사합니다.<br>' + h_(name) + '님의 행사 신청이 완료되었습니다. 행사 당일 입구에서 아래 <b>QR 코드</b>를 보여 주세요.', 'Your registration is confirmed. Please show the QR code below at the entrance.'],
     payment: ['신청 확인 및 결제 안내', ev + '에 신청해 주셔서 감사합니다.<br>신청이 접수되었습니다. 결제가 확인되면 입장용 <b>QR 티켓</b>을 이메일로 보내 드리겠습니다.', 'We received your registration. Your QR ticket follows once your payment is confirmed.'],
-    reminder: ['행사 안내', ev + ' 행사가 <b>' + h_(e['날짜']) + '</b>에 열립니다.<br>행사 당일 입구에서 아래 <b>QR 코드</b>를 보여 주세요.', 'See you soon! Please show the QR code below at the entrance.']
+    reminder: due ? ['행사 및 결제 안내', ev + ' 행사가 <b>' + h_(e['날짜']) + '</b>에 열립니다.<br><b>아직 결제가 확인되지 않았습니다.</b> 결제가 확인되어야 아래 QR 코드로 입장하실 수 있습니다.', 'See you soon! We have not confirmed your payment yet. Your QR code only works once it is confirmed.'] : ['행사 안내', ev + ' 행사가 <b>' + h_(e['날짜']) + '</b>에 열립니다.<br>행사 당일 입구에서 아래 <b>QR 코드</b>를 보여 주세요.', 'See you soon! Please show the QR code below at the entrance.']
   }[kind];
   const img = { logo: Utilities.newBlob(Utilities.base64Decode(LOGO_PNG), 'image/png', 'logo.png') };
   if (qr) L.forEach(function (x, i) { img['qr' + i] = qrBlob_(x['QR토큰'], '', team ? 16 : 32); });
@@ -826,19 +828,20 @@ function sendMail_(e, p, kind, list) {
   if (team) { cards = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;table-layout:fixed;border-collapse:collapse">'; for (let i = 0; i < L.length; i += 2) cards += '<tr><td width="50%" valign="top" style="padding:0 5px 10px 0">' + card(L[i], i) + '</td><td width="50%" valign="top" style="padding:0 0 10px 5px">' + (L[i + 1] ? card(L[i + 1], i + 1) : '') + '</td></tr>'; cards += '</table>'; }
   const share = team ? '<div style="background:#FFF0E9;border-left:6px solid #FF5E2B;padding:12px 14px;margin-top:20px"><b>그룹 티켓 QR ' + L.length + '매를 보내 드립니다.</b><br>신청자께서는 아래 QR을 그룹원에게 <b>각 1매씩</b> 공유 부탁드립니다. QR마다 한 명만 입장할 수 있습니다.<br>' + grey('Please share one QR code with each member of your group. Each code admits one person.') + '</div>' : '';
   const how = '<div style="margin-top:22px"><b>입장 방법</b><br>1. 행사 당일 입구에서 이 메일의 <b>QR 코드</b>를 스태프에게 보여 주세요.<br>2. 화면 밝기를 높이면 더 빨리 인식돼요. 미리 캡처해 두셔도 됩니다.<br>3. 스태프 화면이 <b>초록색</b>으로 바뀌면 입장 완료!</div>';
-  const pay = unpaid ? '<div style="border:3px solid #111;padding:14px 16px;margin-top:20px"><b style="font-size:17px">결제할 금액 €' + owe.toFixed(2) + '</b><br>송금 메모에 <b style="background:#ffdccb;padding:2px 6px">' + h_(p['티켓ID']) + '</b> 를 꼭 적어 주세요. 이 번호로 결제를 확인합니다.<br>' + grey('Please write this ticket number in the payment description.') + (e['결제링크'] ? '<br><a href="' + h_(e['결제링크']) + '" style="display:inline-block;margin-top:10px;background:#111;color:#fff;padding:12px 22px;text-decoration:none;font-weight:bold">결제하기 / Pay</a>' : '') + '</div>' : '';
+  const pay = unpaid ? '<div style="border:3px solid #111;padding:14px 16px;margin-top:20px"><b style="font-size:17px">결제할 금액 €' + owe.toFixed(2) + '</b><br>송금 메모에 <b style="background:#ffdccb;padding:2px 6px">' + h_(p['티켓ID']) + '</b> 를 꼭 적어 주세요. 이 번호로 결제를 확인합니다.<br>' + grey('Please write this ticket number in the payment description.') + (kind === 'reminder' ? '<br>이미 결제하셨다면 다시 결제하지 마시고 이 메일에 답장해 주세요.<br>' + grey('Already paid? Please do not pay again. Just reply to this email.') : '') + (e['결제링크'] ? '<br><a href="' + h_(e['결제링크']) + '" style="display:inline-block;margin-top:10px;background:#111;color:#fff;padding:12px 22px;text-decoration:none;font-weight:bold">결제하기 / Pay</a>' : '') + '</div>' : '';
+  const NOTE = '<div style="border:3px solid #111;padding:14px 16px;margin-top:20px"><b>대표 신청자의 결제가 확인되어야 입장하실 수 있습니다.</b></div>';
   // 다크 모드에서도 밝은 화면 그대로 보이게 함. 이 설정을 따르지 않는 메일 앱(Gmail 등)에서도 로고 칸은 배경 그림 덕분에 흰색으로 남음
   const html = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only"><style>:root{color-scheme:light only;supported-color-schemes:light only}</style></head><body style="margin:0;padding:0;background:#fff;-webkit-text-size-adjust:100%">' +
     '<div style="color-scheme:light only;box-sizing:border-box;width:100%;max-width:560px;margin:0 auto;word-break:keep-all;overflow-wrap:anywhere;font-family:Arial,\'Apple SD Gothic Neo\',\'Malgun Gothic\',sans-serif;color:#111;border:4px solid #111;background:#fff">' +
     '<div style="padding:18px 22px;border-bottom:4px solid #111;background-color:#ffffff;background-image:linear-gradient(#ffffff,#ffffff)"><img src="cid:logo" width="150" alt="KSAN" style="display:block;width:150px;height:auto;border:0"></div>' +
     '<div style="background:#FF5E2B;padding:22px;border-bottom:4px solid #111"><div style="font-size:15px">' + S[0] + '</div><div style="font-size:25px;font-weight:bold;line-height:1.25">' + h_(e['행사명']) + '</div></div>' +
     '<div style="padding:24px 22px;font-size:15px;line-height:1.65"><p style="margin:0">안녕하세요 ' + h_(name) + '님,<br>네덜란드 한국 학생회 [KSAN] 입니다.</p>' + P(S[1] + '<br>' + grey(S[2])) +
-    (qr ? share + cards + how : '') + pay + table + (e['안내문구'] ? '<div style="margin-top:20px;white-space:pre-line">' + h_(e['안내문구']) + '</div>' : '') +
+    (due ? pay + (unpaid ? '' : NOTE) : '') + (qr ? share + cards + how : '') + (due ? '' : pay) + table + (e['안내문구'] ? '<div style="margin-top:20px;white-space:pre-line">' + h_(e['안내문구']) + '</div>' : '') +
     P('※ 추가적인 문의 사항은 <a href="mailto:' + h_(contact_()) + '" style="color:#b83a10">' + h_(contact_()) + '</a> 을 통해 문의 바랍니다.') +
     P(kind === 'reminder' ? '행사장에서 뵙기를 기대하겠습니다!<br>감사합니다.' : '다시 한번 저희 [KSAN] 행사에 참여해 주셔서 감사합니다.<br>감사합니다.') + P('네덜란드 한국 학생회 [KSAN] 드림') +
     '</div><div style="background:#F5B91E;padding:14px 22px;border-top:4px solid #111;font-size:13px">' + ORG_FULL + '</div></div></body></html>';
   const plain = function (x) { return x.replace(/<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'); };
-  const text = '안녕하세요 ' + name + '님,\n네덜란드 한국 학생회 [KSAN] 입니다.\n\n' + plain(S[1]) + '\n\n' + (qr && team ? '그룹 티켓 QR ' + L.length + '매를 첨부합니다. 그룹원에게 각 1매씩 공유 부탁드립니다.\n\n' : '') + info.map(function (x) { return x[0] + ': ' + x[1]; }).join('\n') + (unpaid ? '\n\n결제할 금액: €' + owe.toFixed(2) + ' ' + e['결제링크'] + '\n송금 메모에 티켓 번호 ' + p['티켓ID'] + ' 를 꼭 적어 주세요.' : '') + (e['안내문구'] ? '\n\n' + e['안내문구'] : '') + '\n\n문의: ' + contact_() + '\n네덜란드 한국 학생회 [KSAN] 드림';
+  const text = '안녕하세요 ' + name + '님,\n네덜란드 한국 학생회 [KSAN] 입니다.\n\n' + plain(S[1]) + '\n\n' + (qr && team ? '그룹 티켓 QR ' + L.length + '매를 첨부합니다. 그룹원에게 각 1매씩 공유 부탁드립니다.\n\n' : '') + info.map(function (x) { return x[0] + ': ' + x[1]; }).join('\n') + (unpaid ? '\n\n결제할 금액: €' + owe.toFixed(2) + ' ' + e['결제링크'] + '\n송금 메모에 티켓 번호 ' + p['티켓ID'] + ' 를 꼭 적어 주세요.' + (kind === 'reminder' ? '\n이미 결제하셨다면 다시 결제하지 마시고 이 메일에 답장해 주세요.' : '') : '') + (e['안내문구'] ? '\n\n' + e['안내문구'] : '') + '\n\n문의: ' + contact_() + '\n네덜란드 한국 학생회 [KSAN] 드림';
   const o = { to: p['이메일'], subject: '<' + e['행사명'] + '> ' + S[0], body: text, htmlBody: html, inlineImages: img, name: ORG, replyTo: contact_() };
   if (qr) o.attachments = L.map(function (x) { return qrBlob_(x['QR토큰'], team ? 'KSAN-참가자-' + no(x) + '.gif' : ''); });
   MailApp.sendEmail(o);
@@ -870,13 +873,13 @@ function 자동점검(by) {                                // by: 'now' 총관�
   });
 
   // 결제까지 끝났는데 QR을 못 받은 사람에게 다시 보냄. 같은 사람이 또 실패하면 6시간 뒤에 다시 시도
-  const c = CacheService.getScriptCache(), live = {}; evs.forEach(function (e) { if (['신청중', '마감'].indexOf(e['상태']) >= 0 && e['날짜'] >= today_()) live[e['행사ID']] = 1; });
-  let todo = []; step('QR 메일 확인', function () { todo = read_('참가자').filter(function (p) { return live[p['행사ID']] && needQR_(p); }).map(function (p) { return p['티켓ID']; }); });
+  const c = CacheService.getScriptCache(), live = {}; evs.forEach(function (e) { if (['신청중', '마감'].indexOf(e['상태']) >= 0 && e['날짜'] >= today_()) live[e['행사ID']] = e; });
+  let todo = []; step('QR 메일 확인', function () { todo = read_('참가자').filter(function (p) { return live[p['행사ID']] && needQR_(p, live[p['행사ID']]); }).map(function (p) { return p['티켓ID']; }); });
   let sent = 0;
   todo.slice(0, 30).forEach(function (id) {
     if (c.get('bad_' + id)) { warn.push(id + ': QR 메일이 가지 않아요. 이메일 주소를 확인해 주세요'); return; }
     if (MailApp.getRemainingDailyQuota() < 1) return;
-    step('QR 메일', function () { const p = person_(id); if (!needQR_(p)) return; if (trySend_(event_(p['행사ID']), p) === 'sent') sent++; else { c.put('bad_' + id, '1', 21600); warn.push(id + ' ' + p['이름'] + ': QR 메일이 가지 않아요. 이메일 주소를 확인해 주세요'); } });
+    step('QR 메일', function () { const p = person_(id), e = event_(p['행사ID']); if (!needQR_(p, e)) return; if (trySend_(e, p) === 'sent') sent++; else { c.put('bad_' + id, '1', 21600); warn.push(id + ' ' + p['이름'] + ': QR 메일이 가지 않아요. 이메일 주소를 확인해 주세요'); } });
   });
   if (sent) fixed.push('못 받은 QR 메일 ' + sent + '통 다시 보냄');
   let again = 0; JSON.parse(PropertiesService.getScriptProperties().getProperty('RETRY') || '[]').slice(0, 30).forEach(function (id) {
